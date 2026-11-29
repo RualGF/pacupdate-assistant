@@ -209,6 +209,8 @@ gaming:
   libretro-mgba: {}
 
 tools:
+  runc:
+    source: "github:opencontainers/runc"
   shelly:
     source: "github:Seafoam-Labs/Shelly-ALPM"
 
