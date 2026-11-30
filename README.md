@@ -48,7 +48,9 @@ largas muestra el enlace a la fuente. Si faltara el enlace, muestra un extracto.
   Los paquetes de `system`, incluidos los que están por clasificar, muestran
   su descripción de pacman. Para ver sus notas, asígnalos a otra categoría.
   Los paquetes `python-*` de `development` muestran la descripción de pacman
-  antes de las notas de versión.
+  antes de las notas de versión. Si el buscador no identifica su repositorio,
+  consulta los enlaces de la versión exacta en PyPI y busca las notas en el
+  repositorio de GitHub o GitLab.com indicado por el proyecto.
   - `github:owner/repo`
   - `gitlab:owner/repo`
   - Si la publicación de GitHub o GitLab carece de notas, se buscan archivos

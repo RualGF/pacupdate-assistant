@@ -136,7 +136,10 @@ development:
   python-ipykernel: {}
   python-pytest: {}
   python-yaml: {}
-  python-lxml: {}
+  python-lxml:
+    source: "github:lxml/lxml"
+    release_notes:
+      file: CHANGES.txt
   python-packaging: {}
   python-httpx:
     source: "github:encode/httpx"
