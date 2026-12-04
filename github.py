@@ -156,23 +156,40 @@ def fetch_release_notes(repo: str, version: str, token: Optional[str], notes_fil
     api = f"https://api.github.com/repos/{repo}"
     web = f"https://github.com/{repo}"
 
+    checked_tags = set()
+    release = None
+    direct_error = None
     try:
-        releases = _fetch_json(f"{api}/releases?per_page=100", headers)
-        if releases is None:
-            return notes_diagnostic("repository_missing", "El repositorio de GitHub no está accesible.")
-        releases = notes_objects(releases, "tag_name", "GitHub")
+        for candidate in (f"v{version}", version):
+            release = _release_by_tag(api, candidate, headers)
+            checked_tags.add(candidate)
+            if release is not None:
+                break
     except NotesLookupError as error:
-        return error.as_result()
-    earlier = earlier_release_notes(releases, project, old, version, "body", lambda item: item.get("html_url") or "")
-    release = next((item for item in releases if matching_tag(item.get("tag_name") or "", version, project)), None)
+        direct_error = error
+
+    earlier = {}
+    if release is None or (old and not _consecutive_patch(old, version)):
+        try:
+            releases = _fetch_json(f"{api}/releases?per_page=100", headers)
+            if releases is None:
+                if release is None:
+                    return notes_diagnostic("repository_missing", "El repositorio de GitHub no está accesible.")
+            else:
+                releases = notes_objects(releases, "tag_name", "GitHub")
+                earlier = earlier_release_notes(releases, project, old, version, "body",
+                                                lambda item: item.get("html_url") or "")
+                if release is None:
+                    release = next((item for item in releases if matching_tag(item["tag_name"], version, project)), None)
+        except NotesLookupError as error:
+            if release is None:
+                return (direct_error or error).as_result()
     tag = release["tag_name"] if release else None
     try:
         if tag is None:
             tag = _find_tag(api, project, version, headers)
-            if tag:
-                release = _fetch_json(f"{api}/releases/tags/{quote(tag, safe='')}", headers)
-                if release is not None and not isinstance(release, dict):
-                    raise NotesLookupError("GitHub devolvió una publicación inesperada.")
+            if tag and tag not in checked_tags:
+                release = _release_by_tag(api, tag, headers)
     except NotesLookupError as error:
         diagnostic = error.as_result()
         if tag is not None:
@@ -209,6 +226,21 @@ def fetch_release_notes(repo: str, version: str, token: Optional[str], notes_fil
     except NotesLookupError as error:
         result = {**error.as_result(), "url": url}
     return combine_version_notes(version, result or {"type": "reference", "url": url}, earlier)
+
+
+def _consecutive_patch(old: str, new: str) -> bool:
+    if not all(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) for version in (old, new)):
+        return False
+    old_series, old_patch = old.rsplit(".", 1)
+    new_series, new_patch = new.rsplit(".", 1)
+    return old_series == new_series and int(new_patch) == int(old_patch) + 1
+
+
+def _release_by_tag(api: str, tag: str, headers: dict) -> dict | None:
+    release = _fetch_json(f"{api}/releases/tags/{quote(tag, safe='')}", headers)
+    if release is not None and (not isinstance(release, dict) or release.get("tag_name") != tag):
+        raise NotesLookupError("GitHub devolvió una publicación inesperada.")
+    return release
 
 
 def _find_tag(api: str, project: str, version: str, headers: dict) -> str | None:

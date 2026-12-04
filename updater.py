@@ -14,6 +14,7 @@ from typing import Optional
 
 import gitlab
 import flatpak
+import pypi
 
 MOZILLA_URLS = {
     "firefox": "https://www.firefox.com/en-US/firefox/{version}/releasenotes/",
@@ -71,7 +72,7 @@ def summarize_pending_changes(updates: list[PackageUpdate]) -> str:
         parts.append(summary)
     if changed:
         summary = f"{len(changed)} con otra versión disponible"
-        if show_details:
+        if show_details or len(changed) == 1:
             summary += " · " + ", ".join(describe(name, previous[name], current[name]) for name in changed)
         parts.append(summary)
     return "Desde la última consulta: " + " | ".join(parts) if parts else ""
@@ -269,15 +270,52 @@ def _resolve_one_changelog(u: PackageUpdate, sources: dict, cache: dict, token: 
         return {"type": "link", "url": url}
     if not raw_source.startswith(REPOSITORY_SOURCE_PREFIXES):
         entry = cache.get(u.name)
-        if u.name in discovery_errors:
-            return notes_diagnostic("unavailable", discovery_errors[u.name])
-        if not entry or not entry.get("repo"):
+        if u.name not in discovery_errors and entry and entry.get("repo") and is_trustworthy(entry["confidence"]):
+            raw_source = f"github:{entry['repo']}"
+        else:
+            if u.known and u.category == "development" and u.name.startswith("python-"):
+                notes_file = load_release_notes_settings(u.name).get("file")
+                key = ("pypi", u.name, notes_file, u.old_pkgver, u.new_pkgver)
+                notes = _cached_notes(notes_cache, key, partial(_fetch_pypi_notes, u, token, notes_file))
+                if notes is not None:
+                    return notes
+            if u.name in discovery_errors:
+                return notes_diagnostic("unavailable", discovery_errors[u.name])
+            if entry and entry.get("repo"):
+                return notes_diagnostic("unverified_source", f"Repositorio localizado sin confirmar como fuente oficial ({entry['repo']}).")
             return notes_diagnostic("unknown_source", "Fuente oficial sin identificar.")
-        if not is_trustworthy(entry["confidence"]):
-            return notes_diagnostic("unverified_source", f"Repositorio localizado sin confirmar como fuente oficial ({entry['repo']}).")
-        raw_source = f"github:{entry['repo']}"
 
     notes_file = load_release_notes_settings(u.name).get("file") if u.name in sources or u.known else None
+    return _repository_notes(u, raw_source, token, notes_file, notes_cache)
+
+
+def _fetch_pypi_notes(u: PackageUpdate, token: str | None, notes_file: str | None) -> dict | None:
+    version = u.new_pkgver.split(":")[-1]
+    release = pypi.find_release(u.name.removeprefix("python-"), version)
+    if release is None:
+        return None
+    url, source = release
+    missing = notes_diagnostic("version_missing", "Versión publicada en PyPI. Sin notas verificadas para esta versión.")
+    missing["url"] = url
+    if not source:
+        return missing
+
+    notes = _repository_notes(u, source, token, notes_file, None)
+    if notes and (notes["type"] in {"text", "link"} or (notes["type"] == "range" and notes["target_found"])):
+        return notes
+    if notes and notes["type"] == "range":
+        return {**notes, "fallback": _pypi_fallback(notes["fallback"], missing)}
+    return _pypi_fallback(notes, missing)
+
+
+def _pypi_fallback(notes: dict | None, missing: dict) -> dict:
+    if notes and notes.get("reason") == "unavailable":
+        return {**notes, "url": missing["url"]}
+    return missing
+
+
+def _repository_notes(u: PackageUpdate, raw_source: str, token: str | None, notes_file: str | None,
+                      notes_cache: ReleaseNotesCache | None) -> dict | None:
     if raw_source.startswith("github:"):
         repo = raw_source.split(":", 1)[1]
         fetch = partial(fetch_release_notes, repo, u.new_pkgver, token, notes_file, old_version=u.old_pkgver)
