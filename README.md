@@ -24,8 +24,9 @@ confirmadas de las demás. En ese caso el comando termina con código `1`.
 
 El informe resume los nuevos pendientes y los paquetes que ofrecen otra versión
 desde la última consulta completa. Si hay hasta tres cambios de este tipo,
-incluye los nombres y las versiones. La referencia se actualiza con la lista
-completa de pendientes en cada consulta completa.
+incluye los nombres y las versiones. Si solo un pendiente cambia de versión,
+se muestra su detalle aunque haya muchos pendientes nuevos. La referencia se
+actualiza con la lista completa de pendientes en cada consulta completa.
 
 Al buscar notas, el informe distingue una fuente sin identificar, una versión
 localizada sin notas y una consulta incompleta. Las consultas de repositorios
@@ -53,6 +54,9 @@ largas muestra el enlace a la fuente. Si faltara el enlace, muestra un extracto.
   repositorio de GitHub o GitLab.com indicado por el proyecto.
   - `github:owner/repo`
   - `gitlab:owner/repo`
+  - En GitHub se consulta primero la publicación exacta. Los saltos entre
+    parches consecutivos muestran esas notas directamente. Si falla el listado
+    al buscar versiones intermedias, se conservan las notas exactas localizadas.
   - Si la publicación de GitHub o GitLab carece de notas, se buscan archivos
     AppStream, `CHANGELOG` y `NEWS` en la etiqueta de la versión. Para indicar
     un archivo concreto del repositorio, usa `release_notes.file`.

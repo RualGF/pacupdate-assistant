@@ -28,6 +28,7 @@ CATEGORY_TITLES = {
 CATEGORY_ORDER = tuple(CATEGORY_TITLES)
 GROUP_TITLES = {"kf6": "KDE Frameworks", "kde-applications": "KDE Gear", "qt6": "Qt 6",
                 "gcc": "GCC", "gtk4": "GTK 4", "mariadb": "MariaDB", "pipewire": "PipeWire (audio y vídeo)"}
+GROUP_DESCRIPTIONS = {"linux-tools": "Herramientas del kernel Linux"}
 GROUP_URLS = {
     "kf6": "https://kde.org/announcements/frameworks/{major}/{version}/",
     "kde-applications": "https://kde.org/es/announcements/gear/{version}/",
@@ -70,15 +71,16 @@ def render(updates: list[PackageUpdate], sources: dict[str, str], group_releases
     package_bases = package_bases or {}
     grouped_rebuilds = {member.name for _, members in group_rebuilds for member in members}
     aliases = load_aliases()
+    shown_notes: dict[tuple[str, str], list[tuple[dict, str]]] = defaultdict(list)
     if pkg_info is None:
         pkg_info = get_package_info()
     console.print(f"[bold]Actualizaciones pendientes: {len(updates)}[/bold]")
     if pending_summary:
         console.print(pending_summary, markup=False)
 
-    def _print_update_detail(u: PackageUpdate) -> None:
+    def _print_update_detail(u: PackageUpdate, *, show_description: bool = True, group_title: str = "") -> None:
         python_in_development = u.category == "development" and not u.flatpak_ref and u.name.startswith("python-")
-        if u.category == "system" or python_in_development:
+        if show_description and (u.category == "system" or python_in_development):
             info = pkg_info.get(u.name)
             if info and info.description:
                 console.print(f"   {info.description}", style="dim", markup=False)
@@ -89,6 +91,18 @@ def render(updates: list[PackageUpdate], sources: dict[str, str], group_releases
         parent = shared_notes_parent(sources.get(u.name, "")) if not u.flatpak_ref else ""
         if parent and u.change_type is ChangeType.VERSION:
             console.print(f"   [dim]Paquete vinculado a {display_name(parent, aliases)}.[/dim]")
+
+        if changelog and (
+            (changelog["type"] in {"text", "link"} and changelog.get("url"))
+            or (changelog["type"] == "range" and changelog["target_found"]
+                and any(entry.get("url") for entry in changelog["entries"]))
+        ):
+            already_shown = shown_notes[u.old_pkgver, u.new_pkgver]
+            for notes, title in already_shown:
+                if changelog == notes:
+                    console.print(f"   📝 Notas compartidas con {title}.", style="dim", markup=False)
+                    return
+            already_shown.append((changelog, group_title or display_name(u.name, aliases)))
 
         if changelog and changelog["type"] == "range":
             console.print("   📝 [bold]Notas identificadas en el salto:[/bold]")
@@ -145,11 +159,11 @@ def render(updates: list[PackageUpdate], sources: dict[str, str], group_releases
     individual = []
     for u in visible:
         source = sources.get(u.name, "")
+        parent = shared_notes_parent(source)
         if u.change_type is ChangeType.REBUILD:
             base = package_bases.get(u.name, "")
-            parent = base if base != u.name and source and source == sources.get(base) else ""
-        else:
-            parent = shared_notes_parent(source)
+            shares_base = base and base != u.name and (parent == base or (source and source == sources.get(base)))
+            parent = base if shares_base else ""
         key = _related_key(u, parent)
         if parent and not u.flatpak_ref and key in parents:
             related[key].append(u)
@@ -234,6 +248,9 @@ def render(updates: list[PackageUpdate], sources: dict[str, str], group_releases
             console.print(f"{marker}{title} {rel['old']} → {rel['new']} ({rel['count']} paquetes)")
             if members := rel.get("members"):
                 console.print("   " + ", ".join(members), style="dim")
+            description = GROUP_DESCRIPTIONS.get(rel["group"])
+            if description:
+                console.print(f"   {description}", style="dim", markup=False)
             template = GROUP_URLS.get(rel["group"])
             if template:
                 version = rel["new"].split(":")[-1]
@@ -243,7 +260,7 @@ def render(updates: list[PackageUpdate], sources: dict[str, str], group_releases
             elif rel["bump"] is VersionBump.SNAPSHOT:
                 console.print("   [dim]Instantánea de desarrollo.[/dim]")
             elif representative := rel.get("representative"):
-                _print_update_detail(representative)
+                _print_update_detail(representative, show_description=description is None, group_title=title)
             
     if to_classify:
         console.print(f"[bold]{'─' * 50}[/bold]")

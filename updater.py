@@ -72,7 +72,7 @@ def summarize_pending_changes(updates: list[PackageUpdate]) -> str:
         parts.append(summary)
     if changed:
         summary = f"{len(changed)} con otra versión disponible"
-        if show_details:
+        if show_details or len(changed) == 1:
             summary += " · " + ", ".join(describe(name, previous[name], current[name]) for name in changed)
         parts.append(summary)
     return "Desde la última consulta: " + " | ".join(parts) if parts else ""

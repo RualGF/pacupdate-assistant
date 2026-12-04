@@ -224,7 +224,8 @@ tools:
     source: "github:cachyos/cachyos-welcome"
   
   paru: {}
-  cachyos-settings: {}
+  cachyos-settings:
+    source: "github:CachyOS/CachyOS-Settings"
   cachyos-packageinstaller:
     source: "github:CachyOS/packageinstaller"
   plocate: {}
@@ -283,3 +284,8 @@ libraries:
   libxnvctrl: {source: github:NVIDIA/open-gpu-kernel-modules}
   lib32-expat: {}
   dolphin-plugins: {}
+
+system:
+  virt-manager: {}
+  virt-install:
+    source: "shared:virt-manager"
