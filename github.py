@@ -146,7 +146,7 @@ def fetch_cachyos_kernel_notes(base: str, old_version: str, new_version: str, to
 
 
 def fetch_release_notes(repo: str, version: str, token: Optional[str], notes_file: str | None = None, *,
-                        old_version: str | None = None) -> Optional[dict]:
+                        old_version: str | None = None, prefer_file: bool = False) -> Optional[dict]:
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     old = range_start(old_version, version)
     version = version.split(":")[-1]
@@ -201,11 +201,14 @@ def fetch_release_notes(repo: str, version: str, token: Optional[str], notes_fil
 
     ref = quote(tag, safe="")
     url = f"{web}/tree/{ref}"
+    release_notes = None
     if release:
         url = release.get("html_url") or url
         body = published_notes(release.get("body"))
         if body:
-            return combine_version_notes(version, {"type": "text", "body": body, "url": url}, earlier)
+            release_notes = {"type": "text", "body": body, "url": url}
+            if not prefer_file:
+                return combine_version_notes(version, release_notes, earlier)
 
     def list_files():
         tree = _fetch_json(f"{api}/git/trees/{ref}?recursive=1", headers)
@@ -222,10 +225,21 @@ def fetch_release_notes(repo: str, version: str, token: Optional[str], notes_fil
 
     try:
         result = find_file_notes(version, notes_file, list_files, read_file,
-                                 lambda path: f"{web}/blob/{ref}/{quote(path)}", old_version=old)
+                                 lambda path: f"{web}/blob/{ref}/{quote(path)}", old_version=old,
+                                 section_url=_markdown_section_url if prefer_file else None)
     except NotesLookupError as error:
         result = {**error.as_result(), "url": url}
+    if prefer_file and result and result["type"] == "range":
+        earlier.update((entry["version"], entry) for entry in result["entries"] if entry["version"] != version)
+    exact_file_notes = result and (result["type"] == "text" or (result["type"] == "range" and result["target_found"]))
+    if release_notes and not exact_file_notes:
+        result = release_notes
     return combine_version_notes(version, result or {"type": "reference", "url": url}, earlier)
+
+
+def _markdown_section_url(url: str, title: str) -> str:
+    anchor = re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
+    return f"{url}#{quote(anchor)}" if anchor else url
 
 
 def _consecutive_patch(old: str, new: str) -> bool:

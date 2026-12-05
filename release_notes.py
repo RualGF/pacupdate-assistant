@@ -159,7 +159,7 @@ _VERSION_HEADING = re.compile(
 )
 
 
-def _notes_sections(text: str) -> Iterable[tuple[str, str]]:
+def _notes_sections(text: str) -> Iterable[tuple[str, str, str]]:
     lines = text.splitlines()
     start = level = version = underline = fence = None
     for index, line in enumerate(lines):
@@ -180,20 +180,22 @@ def _notes_sections(text: str) -> Iterable[tuple[str, str]]:
                         or (underline and separator and separator[0] == underline))
         if start is not None and section_ends:
             if body := published_notes("\n".join(lines[start:index])):
-                yield version, body
+                yield version, body, title
             start = None
         if heading:
             version = heading[2]
+            title = line.strip().removeprefix(heading[1]).strip() if heading[1] else ""
             start = index + (2 if separator else 1)
             level = len(heading[1].strip()) if heading[1] else None
             underline = separator[0] if separator else None
     if start is not None and (body := published_notes("\n".join(lines[start:]))):
-        yield version, body
+        yield version, body, title
 
 
 def find_file_notes(
     version: str, configured_file: str | None, list_files: Callable[[], Iterable[str]],
     read_file: Callable[[str], str | None], file_url: Callable[[str], str], *, old_version: str | None = None,
+    section_url: Callable[[str, str], str] | None = None,
 ) -> dict | None:
     if configured_file:
         paths = [configured_file]
@@ -234,9 +236,10 @@ def find_file_notes(
                     candidates.setdefault(label, result)
         else:
             candidates = {}
-            for label, body in _notes_sections(text):
+            for label, body, title in _notes_sections(text):
                 if label == version or _between(label, old_version, version):
-                    candidates.setdefault(label, {"type": "text", "body": body, "url": url})
+                    location = section_url(url, title) if section_url and title else url
+                    candidates.setdefault(label, {"type": "text", "body": body, "url": location})
             general = general or {"type": "general", "url": url}
         target = candidates.pop(version, None)
         earlier = {**candidates, **earlier}

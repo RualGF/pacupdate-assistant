@@ -93,6 +93,9 @@ development:
 
   spyder:
     source: "github:spyder-ide/spyder"
+    release_notes:
+      file: "changelogs/Spyder-{version_major}.md"
+      prefer: file
 
   kate: {}
   vim: {}

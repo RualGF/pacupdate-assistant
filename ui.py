@@ -41,7 +41,21 @@ BUMP_ICONS = {
 }
 
 REFERENCE_RE = re.compile(r'^\[(\w+)\]:\s*(\S+)', re.MULTILINE)
+RST_ANCHOR_RE = re.compile(r"^[ \t]*\.\. _[^:\n]+:[ \t]*(?:\n|$)", re.MULTILINE)
+RST_ROLE_RE = re.compile(r":(?:[a-z][\w-]*:)+`([^`\n]+)`")
 NOTES_PREVIEW_LIMIT = 550
+
+def _rst_preview(body: str) -> str:
+    def role_label(match: re.Match[str]) -> str:
+        label = match[1]
+        if label.endswith(">") and " <" in label:
+            label = label.rsplit(" <", 1)[0].strip()
+        elif label.startswith("~"):
+            label = label[1:].rsplit(".", 1)[-1]
+        return f"`{label}`"
+
+    return RST_ROLE_RE.sub(role_label, RST_ANCHOR_RE.sub("", body)).strip()
+
 
 def safe_markdown_preview(body: str, limit: int = NOTES_PREVIEW_LIMIT) -> str:
     if len(body) <= limit:
@@ -134,6 +148,8 @@ def render(updates: list[PackageUpdate], sources: dict[str, str], group_releases
         url = notes["url"]
         label = f"Notas de la versión {version}"
         body = notes.get("body", "")
+        if body and re.search(r"\.rst(?:[?#]|$)", url, re.IGNORECASE):
+            body = _rst_preview(body)
         if notes["type"] == "text" and (len(body) <= NOTES_PREVIEW_LIMIT or not url):
             console.print(f"   📝 [bold]{label}[/bold]")
             console.print(Markdown(safe_markdown_preview(body)))

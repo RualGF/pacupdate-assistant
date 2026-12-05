@@ -285,8 +285,9 @@ def _resolve_one_changelog(u: PackageUpdate, sources: dict, cache: dict, token: 
                 return notes_diagnostic("unverified_source", f"Repositorio localizado sin confirmar como fuente oficial ({entry['repo']}).")
             return notes_diagnostic("unknown_source", "Fuente oficial sin identificar.")
 
-    notes_file = load_release_notes_settings(u.name).get("file") if u.name in sources or u.known else None
-    return _repository_notes(u, raw_source, token, notes_file, notes_cache)
+    settings = load_release_notes_settings(u.name) if u.name in sources or u.known else {}
+    return _repository_notes(u, raw_source, token, settings.get("file"), notes_cache,
+                             prefer_file=settings.get("prefer") == "file")
 
 
 def _fetch_pypi_notes(u: PackageUpdate, token: str | None, notes_file: str | None) -> dict | None:
@@ -315,11 +316,17 @@ def _pypi_fallback(notes: dict | None, missing: dict) -> dict:
 
 
 def _repository_notes(u: PackageUpdate, raw_source: str, token: str | None, notes_file: str | None,
-                      notes_cache: ReleaseNotesCache | None) -> dict | None:
+                      notes_cache: ReleaseNotesCache | None, *, prefer_file: bool = False) -> dict | None:
+    if notes_file:
+        major = u.new_pkgver.split(":")[-1].split(".", 1)[0]
+        notes_file = notes_file.replace("{version_major}", major)
     if raw_source.startswith("github:"):
         repo = raw_source.split(":", 1)[1]
         fetch = partial(fetch_release_notes, repo, u.new_pkgver, token, notes_file, old_version=u.old_pkgver)
         identity = ("github", repo.casefold())
+        if prefer_file:
+            fetch = partial(fetch, prefer_file=True)
+            identity += ("prefer-file",)
     else:
         kind, project = raw_source.split(":", 1)
         host = "gitlab.com"

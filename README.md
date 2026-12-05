@@ -60,6 +60,8 @@ largas muestra el enlace a la fuente. Si faltara el enlace, muestra un extracto.
   - Si la publicación de GitHub o GitLab carece de notas, se buscan archivos
     AppStream, `CHANGELOG` y `NEWS` en la etiqueta de la versión. Para indicar
     un archivo concreto del repositorio, usa `release_notes.file`.
+    En GitHub, `release_notes.prefer: file` da prioridad a la sección de la
+    versión en ese archivo. La ruta admite `{version_major}`.
   - En saltos de versiones numéricas se muestran las notas intermedias que se
     puedan identificar en las publicaciones consultadas o en bloques del archivo.
     Un archivo sin una entrada identificable se muestra como changelog general.
