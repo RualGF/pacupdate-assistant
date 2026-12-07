@@ -127,7 +127,8 @@ development:
   python-orjson: {}
   python-evdev: {}
   python-pygithub: {}
-  python-ruff: {}
+  python-ruff:
+    source: "shared:ruff"
   python-zope-interface:
     source: "link:https://github.com/zopefoundation/zope.interface/blob/master/CHANGES.rst"
   python-spyder-kernels: {}
@@ -162,7 +163,8 @@ development:
   jupyter-notebook: {}
   jupyterlab: {}
   jupyter-server: {}
-  ruff: {}
+  ruff:
+    source: "github:astral-sh/ruff"
 
 gaming:
   steam:

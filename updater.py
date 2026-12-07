@@ -156,8 +156,11 @@ def detect_group_releases(
                 by_base[notes_base or base, u.old_pkgver, u.new_pkgver, package_releases].append(u)
 
     by_group = defaultdict(list)
+    plasma_desktop = defaultdict(list)
     for u in version_updates:
         if u.known:
+            if u.category == "desktop" and groups.get(u.name) == "plasma" and not sources.get(u.name):
+                plasma_desktop[u.old_pkgver, u.new_pkgver].append(u)
             continue
         group = groups.get(u.name)
         if not group:
@@ -169,8 +172,10 @@ def detect_group_releases(
     releases, absorbed = [], set()
     for (group, old, new), members in by_group.items():
         if len(members) >= MIN_GROUP_SIZE:
+            highlighted = plasma_desktop.get((old, new), []) if group == "plasma" else []
+            members = [*members, *highlighted]
             releases.append({"group": group, "old": old, "new": new, "count": len(members),
-                             "bump": members[0].version_bump})
+                             "bump": members[0].version_bump, "highlighted": [u.name for u in highlighted]})
             absorbed.update(member.name for member in members)
 
     for (base, old, new, _), members in by_base.items():

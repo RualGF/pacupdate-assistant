@@ -246,9 +246,12 @@ def render(updates: list[PackageUpdate], sources: dict[str, str], group_releases
     
         for rel in matching_group:
             marker = BUMP_ICONS.get(rel["bump"], "🟢 ")
-            console.print(f"{marker}Paquetes de Plasma {rel['old']} → {rel['new']} ({rel['count']} paquetes más)")
-            major = rel["new"].split(".")[0]
+            console.print(f"{marker}Paquetes de Plasma {rel['old']} → {rel['new']} ({rel['count']} paquetes)")
+            if highlighted := rel.get("highlighted"):
+                names = ", ".join(display_name(name, aliases) for name in highlighted)
+                console.print(f"   Incluye: {names}", style="dim", markup=False)
             old, new = rel["old"].split(":")[-1], rel["new"].split(":")[-1]
+            major = new.split(".", 1)[0]
             console.print(f"   [dim]Anuncio: https://kde.org/es/announcements/plasma/{major}/{new}/[/dim]")
             console.print(f"   [dim]Changelog: {PLASMA_CHANGELOG.format(major=major, old=old, new=new)}[/dim]")
     
