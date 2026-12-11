@@ -3,7 +3,7 @@ applications:
     source: mozilla
   
   brave-bin:
-    source: "link:https://github.com/brave/brave-browser/blob/master/CHANGELOG_DESKTOP.md"
+    source: "template:https://github.com/brave/brave-browser/releases/tag/v{version}"
 
   thunderbird:
     source: mozilla
@@ -56,6 +56,8 @@ desktop:
     source: "gitlab-self:gitlab.freedesktop.org:pipewire/pipewire"
   lib32-pipewire:
     source: "shared:pipewire"
+  wireplumber:
+    source: "gitlab-self:gitlab.freedesktop.org:pipewire/wireplumber"
   plasma-desktop: {}
   kwin: {}
   wayland: {}
