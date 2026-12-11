@@ -27,7 +27,8 @@ CATEGORY_TITLES = {
 }
 CATEGORY_ORDER = tuple(CATEGORY_TITLES)
 GROUP_TITLES = {"kf6": "KDE Frameworks", "kde-applications": "KDE Gear", "qt6": "Qt 6",
-                "gcc": "GCC", "gtk4": "GTK 4", "mariadb": "MariaDB", "pipewire": "PipeWire (audio y vídeo)"}
+                "gcc": "GCC", "gtk4": "GTK 4", "mariadb": "MariaDB", "pipewire": "PipeWire (audio y vídeo)",
+                "vlc": "VLC"}
 GROUP_DESCRIPTIONS = {"linux-tools": "Herramientas del kernel Linux"}
 GROUP_URLS = {
     "kf6": "https://kde.org/announcements/frameworks/{major}/{version}/",

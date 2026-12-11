@@ -172,7 +172,7 @@ def _notes_sections(text: str) -> Iterable[tuple[str, str, str]]:
             fence = marker[1]
             continue
         separator = lines[index + 1].strip() if index + 1 < len(lines) else ""
-        if not re.fullmatch(r"[=~-]{3,}", separator):
+        if not re.fullmatch(r"[=~+-]{3,}", separator):
             separator = ""
         markdown = re.match(r"^(#{1,6})\s", line)
         heading = _VERSION_HEADING.fullmatch(line.strip()) if markdown or (separator and line == line.lstrip()) else None

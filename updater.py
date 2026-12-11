@@ -199,7 +199,8 @@ def detect_group_rebuilds(
     for update in updates:
         if update.flatpak_ref or update.known or update.change_type is not ChangeType.REBUILD:
             continue
-        group = groups.get(update.name) or groups.get(bases.get(update.name, ""))
+        base = bases.get(update.name, "")
+        group = base if base == "vlc" else groups.get(update.name) or groups.get(base)
         if group:
             key = (group, update.new_pkgver, update.old_pkgrel, update.new_pkgrel)
             by_group[key].append(update)
