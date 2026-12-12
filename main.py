@@ -59,7 +59,9 @@ def main() -> int:
         group_releases, absorbed = detect_group_releases(updates, groups, bases, sources)
         group_rebuilds = detect_group_rebuilds(updates, groups, bases)
         representatives = {release["representative"].name for release in group_releases if "representative" in release}
+        gear_note_packages = {name for release in group_releases for name in release.get("notes_members", [])}
         candidates = [update for update in updates if update.category != "system"
+                      and update.name not in gear_note_packages
                       and (update.name not in absorbed or update.name in representatives)]
         discovery_errors = resolve_github_repos(candidates, pkg_info, sources)
 

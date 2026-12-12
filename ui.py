@@ -1,12 +1,14 @@
 from collections import defaultdict
 
 from rich.console import Console
+from rich.emoji import Emoji
 from rich.markdown import Markdown
 from models import PackageUpdate, ChangeType, VersionBump
 from config import load_aliases, load_github_token
 from pacman import get_package_info
 from updater import resolve_one_changelog, shared_notes_parent
 from cache import ReleaseNotesCache, load_github_repo_cache
+from release_notes import KDE_GEAR_CHANGELOG, NotesLookupError, get_kde_gear_sections
 from updater import PLASMA_CHANGELOG
 
 import re
@@ -30,6 +32,7 @@ GROUP_TITLES = {"kf6": "KDE Frameworks", "kde-applications": "KDE Gear", "qt6": 
                 "gcc": "GCC", "gtk4": "GTK 4", "mariadb": "MariaDB", "pipewire": "PipeWire (audio y vídeo)",
                 "vlc": "VLC"}
 GROUP_DESCRIPTIONS = {"linux-tools": "Herramientas del kernel Linux"}
+KDE_GEAR_SECTION_NAMES = {"kdeconnect": "kdeconnect-kde"}
 GROUP_URLS = {
     "kf6": "https://kde.org/announcements/frameworks/{major}/{version}/",
     "kde-applications": "https://kde.org/es/announcements/gear/{version}/",
@@ -87,6 +90,9 @@ def render(updates: list[PackageUpdate], sources: dict[str, str], group_releases
     grouped_rebuilds = {member.name for _, members in group_rebuilds for member in members}
     aliases = load_aliases()
     shown_notes: dict[tuple[str, str], list[tuple[dict, str]]] = defaultdict(list)
+    gear_notes = {(name, release["old"], release["new"]) for release in (group_releases or [])
+                  for name in release.get("notes_members", [])}
+    gear_sections: dict[str, set[str]] = {}
     if pkg_info is None:
         pkg_info = get_package_info()
     console.print(f"[bold]Actualizaciones pendientes: {len(updates)}[/bold]")
@@ -100,6 +106,21 @@ def render(updates: list[PackageUpdate], sources: dict[str, str], group_releases
             if info and info.description:
                 console.print(f"   {info.description}", style="dim", markup=False)
         if u.category == "system":
+            return
+
+        if not u.flatpak_ref and (u.name, u.old_pkgver, u.new_pkgver) in gear_notes:
+            version = u.new_pkgver.split(":")[-1]
+            if version not in gear_sections:
+                try:
+                    gear_sections[version] = get_kde_gear_sections(version)
+                except NotesLookupError:
+                    gear_sections[version] = set()
+            section = KDE_GEAR_SECTION_NAMES.get(u.name, u.name)
+            if section in gear_sections[version]:
+                url = KDE_GEAR_CHANGELOG.format(version=version)
+                console.print(f"   📝 Notas de la aplicación: {url}#{section}", style="dim", markup=False)
+            else:
+                console.print("   📝 Changelog completo en el bloque KDE Gear.", style="dim", markup=False)
             return
 
         changelog = resolve_one_changelog(u, sources, cache, token, discovery_errors=discovery_errors, notes_cache=notes_cache)
@@ -153,7 +174,12 @@ def render(updates: list[PackageUpdate], sources: dict[str, str], group_releases
             body = _rst_preview(body)
         if notes["type"] == "text" and (len(body) <= NOTES_PREVIEW_LIMIT or not url):
             console.print(f"   📝 [bold]{label}[/bold]")
-            console.print(Markdown(safe_markdown_preview(body)))
+            preview = Markdown(safe_markdown_preview(body))
+            for block in preview.parsed:
+                for token in block.children or ():
+                    if token.type == "text":
+                        token.content = Emoji.replace(token.content)
+            console.print(preview)
             if url and url not in urls:
                 console.print(f"   {url}", style="dim", markup=False)
         elif url:
@@ -276,7 +302,12 @@ def render(updates: list[PackageUpdate], sources: dict[str, str], group_releases
                 version = rel["new"].split(":")[-1]
                 major = version.split(".")[0]
                 url = template.format(major=major, version=version)
-                console.print(f"   [dim]📝 Notas de versión: {url}[/dim]")
+                if rel["group"] == "kde-applications":
+                    changelog = KDE_GEAR_CHANGELOG.format(version=version)
+                    console.print(f"   [dim]Anuncio: {url}[/dim]")
+                    console.print(f"   [dim]Changelog completo: {changelog}[/dim]")
+                else:
+                    console.print(f"   [dim]📝 Notas de versión: {url}[/dim]")
             elif rel["bump"] is VersionBump.SNAPSHOT:
                 console.print("   [dim]Instantánea de desarrollo.[/dim]")
             elif representative := rel.get("representative"):

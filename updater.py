@@ -157,10 +157,15 @@ def detect_group_releases(
 
     by_group = defaultdict(list)
     plasma_desktop = defaultdict(list)
+    gear_notes_members = defaultdict(list)
     for u in version_updates:
         if u.known:
-            if u.category == "desktop" and groups.get(u.name) == "plasma" and not sources.get(u.name):
+            group = groups.get(u.name)
+            source = sources.get(u.name, "")
+            if u.category == "desktop" and group == "plasma" and not source:
                 plasma_desktop[u.old_pkgver, u.new_pkgver].append(u)
+            if group == "kde-applications" and u.category != "system" and (not source or source.startswith("link:")):
+                gear_notes_members[u.old_pkgver, u.new_pkgver].append(u.name)
             continue
         group = groups.get(u.name)
         if not group:
@@ -174,8 +179,11 @@ def detect_group_releases(
         if len(members) >= MIN_GROUP_SIZE:
             highlighted = plasma_desktop.get((old, new), []) if group == "plasma" else []
             members = [*members, *highlighted]
-            releases.append({"group": group, "old": old, "new": new, "count": len(members),
-                             "bump": members[0].version_bump, "highlighted": [u.name for u in highlighted]})
+            release = {"group": group, "old": old, "new": new, "count": len(members),
+                       "bump": members[0].version_bump, "highlighted": [u.name for u in highlighted]}
+            if group == "kde-applications":
+                release["notes_members"] = gear_notes_members.get((old, new), [])
+            releases.append(release)
             absorbed.update(member.name for member in members)
 
     for (base, old, new, _), members in by_base.items():

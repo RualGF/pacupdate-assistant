@@ -1,9 +1,32 @@
 import re
 from collections.abc import Callable, Iterable
+from html.parser import HTMLParser
 from pathlib import PurePosixPath
 from xml.etree import ElementTree
 
 import requests
+
+KDE_GEAR_CHANGELOG = "https://kde.org/announcements/changelogs/gear/{version}/"
+
+
+class _KDEGearSections(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.ids: set[str] = set()
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "details" and (section := dict(attrs).get("id")):
+            self.ids.add(section)
+
+
+def get_kde_gear_sections(version: str) -> set[str]:
+    response = fetch_notes_response(KDE_GEAR_CHANGELOG.format(version=version), "KDE Gear")
+    if response is None:
+        return set()
+    parser = _KDEGearSections()
+    parser.feed(response.text)
+    parser.close()
+    return parser.ids
 
 
 def notes_diagnostic(reason: str, message: str) -> dict:

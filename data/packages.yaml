@@ -293,6 +293,9 @@ libraries:
   dolphin-plugins: {}
 
 system:
+  libglvnd: {}
+  lib32-libglvnd:
+    source: "shared:libglvnd"
   virt-manager: {}
   virt-install:
     source: "shared:virt-manager"
