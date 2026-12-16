@@ -160,11 +160,15 @@ development:
   python-rpds-py: {}
   pyalpm: {}
   python-dateutil: {}
+  python-filelock: {}
+  python-pycurl: {}
+  python-turbohtml: {}
   ipython:
     source: "link:https://ipython.readthedocs.io/en/stable/whatsnew/version9.html"
   jupyter-notebook: {}
   jupyterlab: {}
-  jupyter-server: {}
+  jupyter-server:
+    source: "github:jupyter-server/jupyter_server"
   ruff:
     source: "github:astral-sh/ruff"
 
@@ -213,10 +217,19 @@ gaming:
   
   cachyos-gaming-applications: {}
   libretro-mame: {}
-  libretro-melonds: {}
+  libretro-melonds:
+    source: "github:libretro/melonDS"
   libretro-ppsspp: {}
-  libretro-snes9x: {}
-  libretro-mgba: {}
+  libretro-snes9x:
+    source: "github:libretro/snes9x"
+  libretro-mgba:
+    source: "github:libretro/mgba"
+  libretro-beetle-psx:
+    source: "github:libretro/beetle-psx-libretro"
+  libretro-bsnes:
+    source: "github:libretro/bsnes-libretro"
+  libretro-play:
+    source: "github:jpd002/Play-"
 
 tools:
   runc:
@@ -253,7 +266,10 @@ tools:
 drivers:
   nvidia: {source: github:NVIDIA/open-gpu-kernel-modules}
   linux: {source: kernel.org}
-  mesa: {source: mesa}
+  mesa:
+    source: "template:https://docs.mesa3d.org/relnotes/{version}.html"
+  lib32-mesa:
+    source: "shared:mesa"
   linux-cachyos:
     source: "cachyos-kernel:linux-cachyos"
   linux-cachyos-headers:
@@ -299,3 +315,6 @@ system:
   virt-manager: {}
   virt-install:
     source: "shared:virt-manager"
+  zlib-ng: {}
+  zlib-ng-compat:
+    source: "shared:zlib-ng"

@@ -19,3 +19,4 @@ heroic-games-launcher-bin: Heroic Games Launcher
 libreoffice-fresh: LibreOffice
 plocate: "plocate (búsqueda rápida de archivos, tipo 'locate')"
 bpf: "bpf (herramientas eBPF, usadas por schedulers scx)"
+com.dropbox.Client: Dropbox

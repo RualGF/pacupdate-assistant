@@ -155,6 +155,10 @@ def render(updates: list[PackageUpdate], sources: dict[str, str], group_releases
             console.print(f"   [dim]📝 Changelog general: {changelog['url']}[/dim]")
         elif changelog and changelog["type"] == "source":
             console.print(f"   [dim]📝 Fuente general: {changelog['url']}[/dim]")
+        elif changelog and changelog["type"] == "snapshot":
+            console.print("   [dim]Instantánea de desarrollo.[/dim]")
+            if changelog["url"]:
+                console.print(f"   Referencia de la revisión: {changelog['url']}", style="dim", markup=False)
         elif changelog and changelog["type"] == "reference":
             console.print("   [dim]Versión localizada sin notas oficiales.[/dim]")
             console.print(f"   [dim]Referencia de la versión: {changelog['url']}[/dim]")

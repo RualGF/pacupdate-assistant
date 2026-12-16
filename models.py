@@ -1,5 +1,6 @@
 import re
 from dataclasses import dataclass
+from datetime import date
 from enum import Enum
 
 
@@ -15,21 +16,43 @@ class VersionBump(Enum):
     MAJOR = "major"
     MINOR = "minor"
     PATCH = "patch"
+    CALENDAR = "calendar"
     SNAPSHOT = "snapshot"  # paquete -git/-svn/-bzr, versión no comparable de forma fiable
     UNKNOWN = "unknown"
 
 
 _VCS_SUFFIXES = ("-git", "-svn", "-bzr", "-hg", "-cvs")
 GIT_SNAPSHOT_RE = re.compile(r"\+r\d+\+g[0-9a-f]+")
+_DATED_GIT_VERSION_RE = re.compile(r"(?:[0-9]+:)?[0-9]{8}\.[0-9]{6}\.g([0-9a-f]{7,40})")
+_CALENDAR_VERSION_RE = re.compile(r"[0-9]{8}|[0-9]{4}([.-])[0-9]{2}\1[0-9]{2}")
+
+def dated_git_revision(version: str) -> str | None:
+    match = _DATED_GIT_VERSION_RE.fullmatch(version)
+    return match[1] if match else None
+
 
 def _numeric_parts(version: str) -> tuple[int, ...]:
     version = version.split(":")[-1]  # quita epoch (ej. "2:1.2.3" -> "1.2.3")
     return tuple(int(n) for n in re.findall(r"\d+", version))
 
 
+def _is_calendar_version(version: str) -> bool:
+    version = version.split(":")[-1]
+    if not _CALENDAR_VERSION_RE.fullmatch(version):
+        return False
+    digits = version.replace(".", "").replace("-", "")
+    try:
+        date.fromisoformat(f"{digits[:4]}-{digits[4:6]}-{digits[6:]}")
+    except ValueError:
+        return False
+    return True
+
+
 def classify_bump(name: str, old_pkgver: str, new_pkgver: str) -> VersionBump:
-    if name.endswith(_VCS_SUFFIXES) or GIT_SNAPSHOT_RE.search(new_pkgver):
+    if name.endswith(_VCS_SUFFIXES) or GIT_SNAPSHOT_RE.search(new_pkgver) or dated_git_revision(new_pkgver):
         return VersionBump.SNAPSHOT
+    if _is_calendar_version(old_pkgver) and _is_calendar_version(new_pkgver):
+        return VersionBump.CALENDAR
 
     old_parts = _numeric_parts(old_pkgver)
     new_parts = _numeric_parts(new_pkgver)

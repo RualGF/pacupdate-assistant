@@ -4,7 +4,7 @@ from config import load_release_notes_settings, load_packages_map, load_github_t
 from cache import (ReleaseNotesCache, load_seen_packages, save_seen_packages, load_github_repo_cache,
                    save_github_repo_cache, remember_pending_updates)
 from github import discover_github_repo, verify_repo, fetch_release_notes, fetch_cachyos_kernel_notes, is_trustworthy
-from models import PackageUpdate, ChangeType, VersionBump
+from models import PackageUpdate, ChangeType, VersionBump, dated_git_revision
 from release_notes import NotesLookupError, notes_diagnostic
 from collections import defaultdict
 from collections.abc import Callable
@@ -269,6 +269,11 @@ def _resolve_one_changelog(u: PackageUpdate, sources: dict, cache: dict, token: 
         if shared_notes_parent(sources.get(parent, "")):
             return None
         return _resolve_one_changelog(replace(u, name=parent), sources, cache, token, discovery_errors, notes_cache)
+
+    if revision := dated_git_revision(u.new_pkgver):
+        repo = raw_source.removeprefix("github:") if raw_source.startswith("github:") else ""
+        url = f"https://github.com/{repo}/commit/{revision}" if repo else ""
+        return {"type": "snapshot", "url": url}
 
     if raw_source.startswith("link:"):
         return {"type": "source", "url": raw_source.split(":", 1)[1]}
