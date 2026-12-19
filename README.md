@@ -22,11 +22,11 @@ solo para subir el límite de la API pública a 5000/hora):
 Si alguna fuente falla, el informe indica cuál y muestra las actualizaciones
 confirmadas de las demás. En ese caso el comando termina con código `1`.
 
-El informe resume los nuevos pendientes y los paquetes que ofrecen otra versión
-desde la última consulta completa. Si hay hasta tres cambios de este tipo,
-incluye los nombres y las versiones. Si solo un pendiente cambia de versión,
-se muestra su detalle aunque haya muchos pendientes nuevos. La referencia se
-actualiza con la lista completa de pendientes en cada consulta completa.
+El informe compara las actualizaciones pendientes con la última consulta completa.
+Si hay novedades, cuenta las nuevas, las modificadas y las que siguen igual.
+Cuando cambia la versión disponible de hasta tres paquetes, muestra cada uno
+con su versión anterior y la actual, aunque haya muchas actualizaciones nuevas.
+También detalla las nuevas si entre nuevas y modificadas suman tres o menos.
 
 Al buscar notas, el informe distingue una fuente sin identificar, una versión
 localizada sin notas y una consulta incompleta. Las consultas de repositorios
@@ -83,5 +83,18 @@ largas muestra el enlace a la fuente. Si faltara el enlace, muestra un extracto.
   - Para aplicaciones cuya web publica notas en tablas por plataforma, puedes
     añadir `release_notes` con `format: release-tables`, `url` y `platform`.
     Zoom usa esta fuente cuando AppStream no aporta notas para esa compilación.
+  - Para índices de enlaces como el de Dropbox, usa `format: release-links`,
+    `url` y `title: "Stable Build {version}"` en `release_notes`. Se busca el
+    título completo de la versión entre los enlaces del mismo sitio.
 - `data/aliases.yaml` — nombre bonito para mostrar en pantalla
 - `cache/` — no tocar a mano; memoria de paquetes vistos y repos descubiertos
+
+## Comprobaciones de desarrollo
+
+Desde la raíz del proyecto y con el entorno virtual activo, ejecuta las pruebas
+y revisa el código con Ruff. Las reglas de estilo y complejidad están en
+`ruff.toml`. Ruff es una herramienta opcional de desarrollo.
+
+    python3 -m unittest discover -s tests
+    ruff check .
+    ruff format --check .

@@ -1,22 +1,34 @@
 from dotenv import load_dotenv
-load_dotenv()
 
-from updater import (get_updates, get_aur_updates, classify_updates, resolve_github_repos, detect_group_releases,
-                     detect_group_rebuilds, summarize_pending_changes)
-from ui import render
-from pacman import get_package_info, get_package_groups, get_package_bases
-from config import load_packages_sources
 from cache import ReleaseNotesCache, load_seen_packages, save_seen_packages
+from config import load_packages_sources
 from flatpak import get_flatpak_updates
-from models import UpdateCheckError
+from models import PackageUpdate, UpdateCheckError
+from pacman import get_package_bases, get_package_groups, get_package_info
+from ui import render
+from updater import (
+    classify_updates,
+    detect_group_rebuilds,
+    detect_group_releases,
+    get_aur_updates,
+    get_updates,
+    resolve_github_repos,
+    summarize_pending_changes,
+)
 
-def main() -> int:
-    sources = load_packages_sources()
+
+def _collect_updates(
+    sources: dict[str, str],
+) -> tuple[list[PackageUpdate], set[str], list[str]]:
     issues = []
     updates = []
+    foreign = set()
     for source, check in (("pacman", get_updates), ("AUR", get_aur_updates)):
         try:
-            updates.extend(check())
+            batch = check()
+            updates.extend(batch)
+            if source == "AUR":
+                foreign = {update.name for update in batch}
         except UpdateCheckError as error:
             issues.append(f"⚠ No se pudo completar la consulta de {source}. {error}")
 
@@ -24,6 +36,13 @@ def main() -> int:
     updates.extend(flatpaks)
     if flatpak_failed:
         issues.append("⚠ No se pudo completar la consulta de Flatpak.")
+    return updates, foreign, issues
+
+
+def main() -> int:
+    load_dotenv()
+    sources = load_packages_sources()
+    updates, foreign, issues = _collect_updates(sources)
     for issue in issues:
         print(issue)
 
@@ -56,18 +75,43 @@ def main() -> int:
             if name in pkg_info:
                 pkg_info[name].base = base
         groups = get_package_groups()
-        group_releases, absorbed = detect_group_releases(updates, groups, bases, sources)
+        group_releases, absorbed = detect_group_releases(
+            updates, groups, bases, sources
+        )
         group_rebuilds = detect_group_rebuilds(updates, groups, bases)
-        representatives = {release["representative"].name for release in group_releases if "representative" in release}
-        gear_note_packages = {name for release in group_releases for name in release.get("notes_members", [])}
-        candidates = [update for update in updates if update.category != "system"
-                      and update.name not in gear_note_packages
-                      and (update.name not in absorbed or update.name in representatives)]
-        discovery_errors = resolve_github_repos(candidates, pkg_info, sources)
+        representatives = {
+            release["representative"].name
+            for release in group_releases
+            if "representative" in release
+        }
+        gear_note_packages = {
+            name
+            for release in group_releases
+            for name in release.get("notes_members", [])
+        }
+        candidates = [
+            update
+            for update in updates
+            if update.category != "system"
+            and update.name not in gear_note_packages
+            and (update.name not in absorbed or update.name in representatives)
+        ]
+        discovery_errors = resolve_github_repos(
+            candidates, pkg_info, sources, foreign=foreign
+        )
 
-    render(updates, sources, group_releases, absorbed, pkg_info=pkg_info, discovery_errors=discovery_errors,
-           notes_cache=ReleaseNotesCache(), group_rebuilds=group_rebuilds, package_bases=bases,
-           pending_summary=pending_summary)
+    render(
+        updates,
+        sources,
+        group_releases,
+        absorbed,
+        pkg_info=pkg_info,
+        discovery_errors=discovery_errors,
+        notes_cache=ReleaseNotesCache(),
+        group_rebuilds=group_rebuilds,
+        package_bases=bases,
+        pending_summary=pending_summary,
+    )
     return 1 if issues else 0
 
 

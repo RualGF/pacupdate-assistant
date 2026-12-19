@@ -20,7 +20,9 @@ class _KDEGearSections(HTMLParser):
 
 
 def get_kde_gear_sections(version: str) -> set[str]:
-    response = fetch_notes_response(KDE_GEAR_CHANGELOG.format(version=version), "KDE Gear")
+    response = fetch_notes_response(
+        KDE_GEAR_CHANGELOG.format(version=version), "KDE Gear"
+    )
     if response is None:
         return set()
     parser = _KDEGearSections()
@@ -38,8 +40,9 @@ class NotesLookupError(RuntimeError):
         return notes_diagnostic("unavailable", str(self))
 
 
-def fetch_notes_response(url: str, service: str, *, headers: dict | None = None,
-                         timeout: int = 5) -> requests.Response | None:
+def fetch_notes_response(
+    url: str, service: str, *, headers: dict | None = None, timeout: int = 5
+) -> requests.Response | None:
     try:
         response = requests.get(url, headers=headers, timeout=timeout)
     except requests.Timeout as error:
@@ -52,26 +55,48 @@ def fetch_notes_response(url: str, service: str, *, headers: dict | None = None,
     if response.status_code == 404:
         return None
     if response.status_code == 429 or (
-        response.status_code == 403 and (
-            response.headers.get("X-RateLimit-Remaining") == "0" or response.headers.get("Retry-After")
+        response.status_code == 403
+        and (
+            response.headers.get("X-RateLimit-Remaining") == "0"
+            or response.headers.get("Retry-After")
         )
     ):
         raise NotesLookupError(f"{service} alcanzó su límite de peticiones.")
     if response.status_code in (401, 403):
-        raise NotesLookupError(f"{service} denegó el acceso (HTTP {response.status_code}).")
+        raise NotesLookupError(
+            f"{service} denegó el acceso (HTTP {response.status_code})."
+        )
     raise NotesLookupError(f"{service} devolvió HTTP {response.status_code}.")
 
 
 def notes_objects(data, key: str, service: str) -> list[dict]:
-    if not isinstance(data, list) or any(not isinstance(item, dict) or not isinstance(item.get(key), str) for item in data):
+    if not isinstance(data, list) or any(
+        not isinstance(item, dict) or not isinstance(item.get(key), str)
+        for item in data
+    ):
         raise NotesLookupError(f"{service} devolvió un listado inesperado.")
     return data
 
 
+def validate_release(release: dict | None, tag: str, service: str) -> dict | None:
+    if release is not None and (
+        not isinstance(release, dict) or release.get("tag_name") != tag
+    ):
+        raise NotesLookupError(f"{service} devolvió una publicación inesperada.")
+    return release
+
+
 def matching_tag(tag: str, version: str, project: str) -> bool:
     tag, version, project = tag.casefold(), version.casefold(), project.casefold()
-    return tag in {version, f"v{version}", f"{project}-{version}", f"{project}-v{version}",
-                   f"release-{version}", f"release/{version}", f"version-{version}"}
+    return tag in {
+        version,
+        f"v{version}",
+        f"{project}-{version}",
+        f"{project}-v{version}",
+        f"release-{version}",
+        f"release/{version}",
+        f"version-{version}",
+    }
 
 
 def _version_key(version: str) -> tuple[int, ...]:
@@ -88,7 +113,9 @@ def range_start(old_version: str | None, new_version: str) -> str | None:
         return None
     old_epoch, _, old = old_version.rpartition(":")
     new_epoch, _, new = new_version.rpartition(":")
-    if (old_epoch or "0") == (new_epoch or "0") and () < _version_key(old) < _version_key(new):
+    if (old_epoch or "0") == (new_epoch or "0") and () < _version_key(
+        old
+    ) < _version_key(new):
         return old
     return None
 
@@ -98,14 +125,20 @@ def _between(version: str, old: str | None, new: str) -> bool:
 
 
 def earlier_release_notes(
-    releases: Iterable[dict], project: str, old: str | None, new: str,
-    body_key: str, release_url: Callable[[dict], str],
+    releases: Iterable[dict],
+    project: str,
+    old: str | None,
+    new: str,
+    body_key: str,
+    release_url: Callable[[dict], str],
 ) -> dict[str, dict]:
     notes = {}
     if not old:
         return notes
     for release in releases:
-        if any(release.get(flag) for flag in ("draft", "prerelease", "upcoming_release")):
+        if any(
+            release.get(flag) for flag in ("draft", "prerelease", "upcoming_release")
+        ):
             continue
         tag = release.get("tag_name") or ""
         match = re.search(r"[0-9]+(?:\.[0-9]+)+$", tag)
@@ -113,13 +146,20 @@ def earlier_release_notes(
             continue
         version = match[0]
         if matching_tag(tag, version, project) and _between(version, old, new):
-            body = published_notes(release.get(body_key))
+            raw_body = release.get(body_key)
+            if not isinstance(raw_body, str):
+                continue
+            body = published_notes(raw_body)
             if body:
-                notes.setdefault(version, {"type": "text", "body": body, "url": release_url(release)})
+                notes.setdefault(
+                    version, {"type": "text", "body": body, "url": release_url(release)}
+                )
     return notes
 
 
-def combine_version_notes(version: str, target: dict | None, earlier: dict[str, dict]) -> dict | None:
+def combine_version_notes(
+    version: str, target: dict | None, earlier: dict[str, dict]
+) -> dict | None:
     if not earlier:
         return target
 
@@ -134,16 +174,70 @@ def combine_version_notes(version: str, target: dict | None, earlier: dict[str, 
         fallback = target
     entries.update(earlier)
     ordered = sorted(entries, key=_version_key, reverse=True)
-    return {"type": "range", "entries": [{**entries[item], "version": item} for item in ordered],
-            "fallback": fallback, "target_found": version in entries}
+    return {
+        "type": "range",
+        "entries": [{**entries[item], "version": item} for item in ordered],
+        "fallback": fallback,
+        "target_found": version in entries,
+    }
+
+
+def resolve_tag_notes(
+    version: str,
+    url: str,
+    body: str | None,
+    earlier: dict[str, dict],
+    read_notes: Callable[[], dict | None],
+    *,
+    prefer_file: bool = False,
+) -> dict | None:
+    """Combina las notas publicadas con las del archivo de la misma etiqueta."""
+    try:
+        text = published_notes(body)
+    except NotesLookupError as error:
+        return combine_version_notes(
+            version, {**error.as_result(), "url": url}, earlier
+        )
+    published = {"type": "text", "body": text, "url": url} if text else None
+    if published and not prefer_file:
+        return combine_version_notes(version, published, earlier)
+
+    try:
+        result = read_notes()
+    except NotesLookupError as error:
+        result = {**error.as_result(), "url": url}
+    if prefer_file and result and result["type"] == "range":
+        earlier.update(
+            (entry["version"], entry)
+            for entry in result["entries"]
+            if entry["version"] != version
+        )
+    exact = result and (
+        result["type"] == "text"
+        or (result["type"] == "range" and result["target_found"])
+    )
+    if published and not exact:
+        result = published
+    return combine_version_notes(
+        version, result or {"type": "reference", "url": url}, earlier
+    )
 
 
 def published_notes(body: str | None) -> str | None:
+    if body is not None and not isinstance(body, str):
+        raise NotesLookupError("El formato de las notas de versión es inesperado.")
     body = (body or "").replace("\r\n", "\n").strip()
     lines = [line.strip(" #*`_-.:") for line in body.splitlines() if line.strip()]
-    boilerplate = r"(?:new (?:version bump|release)|version bump|bump (?:the )?version|release)(?:\s+(?:to\s+)?v?\d[\w.+-]*)?"
+    boilerplate = (
+        r"(?:new (?:version bump|release)|version bump|bump (?:the )?version|release)"
+        r"(?:\s+(?:to\s+)?v?\d[\w.+-]*)?"
+    )
     for line in lines:
-        if line and not re.fullmatch(boilerplate, line, re.I) and not re.match(r"full changelog[*_`]*\s*:", line, re.I):
+        if (
+            line
+            and not re.fullmatch(boilerplate, line, re.IGNORECASE)
+            and not re.match(r"full changelog[*_`]*\s*:", line, re.IGNORECASE)
+        ):
             return body
     return None
 
@@ -173,22 +267,37 @@ def appstream_notes(release: ElementTree.Element) -> dict | None:
     return None
 
 
-_METAINFO_SUFFIXES = (".metainfo.xml", ".appdata.xml", ".metainfo.xml.in", ".appdata.xml.in")
-_NEWS_FILE = re.compile(r"(?:changelog|changes|news|release[-_ ]?notes)(?:\.(?:md|rst|txt|markdown))?", re.I)
+_METAINFO_SUFFIXES = (
+    ".metainfo.xml",
+    ".appdata.xml",
+    ".metainfo.xml.in",
+    ".appdata.xml.in",
+)
+_NEWS_FILE = re.compile(
+    r"(?:changelog|changes|news|release[-_ ]?notes)(?:\.(?:md|rst|txt|markdown))?",
+    re.IGNORECASE,
+)
 _VERSION_HEADING = re.compile(
-    r"^(#{1,6}\s+)?(?:(?:version|release|(?:overview of )?changes in)\s+)?\[?v?(\d[\w.+-]*)\]?"
+    r"^(#{1,6}\s+)?(?:(?:version|release|(?:overview of )?changes in)\s+)?"
+    r"\[?v?(\d[\w.+-]*)\]?"
     r"(?:\s+[-–—:]\s+.*|\s+\(.+\)|\s+\d{4}-\d\d-\d\d|,\s+\d{1,2}-\d{1,2}-\d{4}|:)?$",
-    re.I,
+    re.IGNORECASE,
 )
 
 
 def _notes_sections(text: str) -> Iterable[tuple[str, str, str]]:
     lines = text.splitlines()
-    start = level = version = underline = fence = None
+    start = level = underline = fence = None
+    title = version = ""
     for index, line in enumerate(lines):
         marker = re.match(r"^\s{0,3}(`{3,}|~{3,})(.*)$", line)
         if fence:
-            if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
+            if (
+                marker
+                and marker[1][0] == fence[0]
+                and len(marker[1]) >= len(fence)
+                and not marker[2].strip()
+            ):
                 fence = None
             continue
         if marker and (marker[1][0] == "`" or marker[2].strip()):
@@ -198,9 +307,16 @@ def _notes_sections(text: str) -> Iterable[tuple[str, str, str]]:
         if not re.fullmatch(r"[=~+-]{3,}", separator):
             separator = ""
         markdown = re.match(r"^(#{1,6})\s", line)
-        heading = _VERSION_HEADING.fullmatch(line.strip()) if markdown or (separator and line == line.lstrip()) else None
-        section_ends = (heading or (markdown and level and len(markdown[1]) <= level)
-                        or (underline and separator and separator[0] == underline))
+        heading = (
+            _VERSION_HEADING.fullmatch(line.strip())
+            if markdown or (separator and line == line.lstrip())
+            else None
+        )
+        section_ends = (
+            heading
+            or (markdown and level and len(markdown[1]) <= level)
+            or (underline and separator and separator[0] == underline)
+        )
         if start is not None and section_ends:
             if body := published_notes("\n".join(lines[start:index])):
                 yield version, body, title
@@ -215,54 +331,78 @@ def _notes_sections(text: str) -> Iterable[tuple[str, str, str]]:
         yield version, body, title
 
 
+def _notes_paths(files: Iterable[str]) -> list[str]:
+    paths = []
+    metafiles = []
+    for path in files:
+        parts = PurePosixPath(path).parts
+        if not parts or (
+            len(parts) > 1
+            and parts[0].casefold()
+            not in {"appstream", "data", "doc", "docs", "resources"}
+        ):
+            continue
+        if path.casefold().endswith(_METAINFO_SUFFIXES):
+            metafiles.append(path)
+        elif _NEWS_FILE.fullmatch(parts[-1]):
+            paths.append(path)
+    paths.sort(key=lambda path: (path.count("/"), path))
+    # Si el árbol publica varios componentes, la configuración identifica el correcto.
+    if len(metafiles) == 1:
+        paths.insert(0, metafiles[0])
+    return paths[:4]
+
+
+def _appstream_versions(
+    text: str, url: str, old_version: str | None, version: str
+) -> dict[str, dict]:
+    try:
+        root = ElementTree.fromstring(text)
+    except ElementTree.ParseError:
+        return {}
+    candidates = {}
+    for release in root.findall("./releases/release"):
+        label = release.get("version", "")
+        if label != version and (
+            release.get("type") == "development"
+            or not _between(label, old_version, version)
+        ):
+            continue
+        result = appstream_notes(release)
+        if result and (result["type"] == "link" or published_notes(result["body"])):
+            result["url"] = result["url"] or url
+            candidates.setdefault(label, result)
+    return candidates
+
+
 def find_file_notes(
-    version: str, configured_file: str | None, list_files: Callable[[], Iterable[str]],
-    read_file: Callable[[str], str | None], file_url: Callable[[str], str], *, old_version: str | None = None,
+    version: str,
+    configured_file: str | None,
+    list_files: Callable[[], Iterable[str]],
+    read_file: Callable[[str], str | None],
+    file_url: Callable[[str], str],
+    *,
+    old_version: str | None = None,
     section_url: Callable[[str, str], str] | None = None,
 ) -> dict | None:
-    if configured_file:
-        paths = [configured_file]
-    else:
-        paths = []
-        for path in list_files():
-            parts = PurePosixPath(path).parts
-            if not parts or (len(parts) > 1 and parts[0].casefold() not in {"appstream", "data", "doc", "docs", "resources"}):
-                continue
-            if path.casefold().endswith(_METAINFO_SUFFIXES) or _NEWS_FILE.fullmatch(parts[-1]):
-                paths.append(path)
-        metafiles = [path for path in paths if path.casefold().endswith(_METAINFO_SUFFIXES)]
-        # Si el árbol publica varios componentes, la configuración identifica el correcto.
-        paths = sorted((path for path in paths if path not in metafiles), key=lambda path: (path.count("/"), path))
-        if len(metafiles) == 1:
-            paths.insert(0, metafiles[0])
-
+    paths = [configured_file] if configured_file else _notes_paths(list_files())
     earlier = {}
     general = None
-    for path in paths[:4]:
+    for path in paths:
         text = read_file(path)
         if not text:
             continue
         url = file_url(path)
         if path.casefold().endswith((".xml", ".xml.in")):
-            try:
-                root = ElementTree.fromstring(text)
-            except ElementTree.ParseError:
-                continue
-            candidates = {}
-            for release in root.findall("./releases/release"):
-                label = release.get("version", "")
-                if label != version and (release.get("type") == "development" or not _between(label, old_version, version)):
-                    continue
-                result = appstream_notes(release)
-                if result and (result["type"] == "link" or published_notes(result["body"])):
-                    result["url"] = result["url"] or url
-                    candidates.setdefault(label, result)
+            candidates = _appstream_versions(text, url, old_version, version)
         else:
             candidates = {}
             for label, body, title in _notes_sections(text):
                 if label == version or _between(label, old_version, version):
                     location = section_url(url, title) if section_url and title else url
-                    candidates.setdefault(label, {"type": "text", "body": body, "url": location})
+                    candidates.setdefault(
+                        label, {"type": "text", "body": body, "url": location}
+                    )
             general = general or {"type": "general", "url": url}
         target = candidates.pop(version, None)
         earlier = {**candidates, **earlier}

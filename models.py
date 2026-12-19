@@ -9,15 +9,18 @@ class UpdateCheckError(RuntimeError):
 
 
 class ChangeType(Enum):
-    VERSION = "version"    # pkgver cambió → actualización real
-    REBUILD = "rebuild"    # solo pkgrel cambió
+    VERSION = "version"  # pkgver cambió → actualización real
+    REBUILD = "rebuild"  # solo pkgrel cambió
+
 
 class VersionBump(Enum):
     MAJOR = "major"
     MINOR = "minor"
     PATCH = "patch"
     CALENDAR = "calendar"
-    SNAPSHOT = "snapshot"  # paquete -git/-svn/-bzr, versión no comparable de forma fiable
+    SNAPSHOT = (
+        "snapshot"  # paquete -git/-svn/-bzr, versión no comparable de forma fiable
+    )
     UNKNOWN = "unknown"
 
 
@@ -25,6 +28,7 @@ _VCS_SUFFIXES = ("-git", "-svn", "-bzr", "-hg", "-cvs")
 GIT_SNAPSHOT_RE = re.compile(r"\+r\d+\+g[0-9a-f]+")
 _DATED_GIT_VERSION_RE = re.compile(r"(?:[0-9]+:)?[0-9]{8}\.[0-9]{6}\.g([0-9a-f]{7,40})")
 _CALENDAR_VERSION_RE = re.compile(r"[0-9]{8}|[0-9]{4}([.-])[0-9]{2}\1[0-9]{2}")
+
 
 def dated_git_revision(version: str) -> str | None:
     match = _DATED_GIT_VERSION_RE.fullmatch(version)
@@ -49,7 +53,11 @@ def _is_calendar_version(version: str) -> bool:
 
 
 def classify_bump(name: str, old_pkgver: str, new_pkgver: str) -> VersionBump:
-    if name.endswith(_VCS_SUFFIXES) or GIT_SNAPSHOT_RE.search(new_pkgver) or dated_git_revision(new_pkgver):
+    if (
+        name.endswith(_VCS_SUFFIXES)
+        or GIT_SNAPSHOT_RE.search(new_pkgver)
+        or dated_git_revision(new_pkgver)
+    ):
         return VersionBump.SNAPSHOT
     if _is_calendar_version(old_pkgver) and _is_calendar_version(new_pkgver):
         return VersionBump.CALENDAR
@@ -68,6 +76,7 @@ def classify_bump(name: str, old_pkgver: str, new_pkgver: str) -> VersionBump:
             return VersionBump.PATCH
     return VersionBump.PATCH  # ej. añadió un componente nuevo (1.2 -> 1.2.1)
 
+
 @dataclass
 class PackageUpdate:
     name: str
@@ -76,9 +85,8 @@ class PackageUpdate:
     new_pkgver: str
     new_pkgrel: str
     category: str = "system"
-    known: bool = False        # ¿está en packages.yaml?
-    is_new: bool = False       # ¿nunca visto antes en cache?
-    show_rebuilds: bool = False
+    known: bool = False  # ¿está en packages.yaml?
+    is_new: bool = False  # ¿nunca visto antes en cache?
     flatpak_ref: str = ""
     flatpak_installation: str = ""
     flatpak_origin: str = ""
@@ -86,10 +94,13 @@ class PackageUpdate:
     flatpak_name: str = ""
     flatpak_extension: bool = False
 
-
     @property
     def change_type(self) -> ChangeType:
-        return ChangeType.VERSION if self.old_pkgver != self.new_pkgver else ChangeType.REBUILD
+        return (
+            ChangeType.VERSION
+            if self.old_pkgver != self.new_pkgver
+            else ChangeType.REBUILD
+        )
 
     @property
     def old_version(self) -> str:
@@ -104,9 +115,9 @@ class PackageUpdate:
         """¿Se debe mostrar en el resumen, o es ruido?"""
         if self.flatpak_ref or self.change_type is ChangeType.VERSION:
             return True
-        
+
         return self.known or self.is_new
-    
+
     @property
     def version_bump(self) -> VersionBump:
         if self.change_type is not ChangeType.VERSION:
@@ -116,4 +127,9 @@ class PackageUpdate:
     @property
     def needs_classification(self) -> bool:
         """Cambio real de versión, desconocido, Y la primera vez que lo vemos."""
-        return not self.flatpak_ref and not self.known and self.is_new and self.change_type is ChangeType.VERSION
+        return (
+            not self.flatpak_ref
+            and not self.known
+            and self.is_new
+            and self.change_type is ChangeType.VERSION
+        )

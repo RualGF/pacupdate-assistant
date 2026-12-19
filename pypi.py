@@ -27,7 +27,10 @@ def _repository_source(url: str) -> str | None:
         return None
 
     parts = path.removesuffix(".git").split("/")
-    if len(parts) >= 2 and all(re.fullmatch(r"[A-Za-z0-9_.-]+", part) and part not in {".", ".."} for part in parts):
+    if len(parts) >= 2 and all(
+        re.fullmatch(r"[A-Za-z0-9_.-]+", part) and part not in {".", ".."}
+        for part in parts
+    ):
         return f"{kind}:{'/'.join(parts)}"
     return None
 
@@ -43,7 +46,11 @@ def find_release(project: str, version: str) -> tuple[str, str | None] | None:
     except ValueError as error:
         raise NotesLookupError("PyPI devolvió una respuesta JSON inválida.") from error
     info = data.get("info") if isinstance(data, dict) else None
-    if not isinstance(info, dict) or not isinstance(info.get("name"), str) or not isinstance(info.get("version"), str):
+    if (
+        not isinstance(info, dict)
+        or not isinstance(info.get("name"), str)
+        or not isinstance(info.get("version"), str)
+    ):
         raise NotesLookupError("PyPI devolvió metadatos de publicación inesperados.")
     if _normalize_name(info["name"]) != project or info["version"] != version:
         return None
@@ -53,10 +60,26 @@ def find_release(project: str, version: str) -> tuple[str, str | None] | None:
     if not isinstance(links, dict):
         raise NotesLookupError("PyPI devolvió enlaces de proyecto inesperados.")
 
-    for labels in ({"source", "sourcecode", "sourcerepository", "repository", "code", "github", "gitlab"},
-                   {"changelog", "changes", "releasenotes"}, {"homepage", "home"}):
-        sources = {source for label, url in links.items() if re.sub(r"[^a-z]", "", label.lower()) in labels
-                   and isinstance(url, str) and (source := _repository_source(url))}
+    for labels in (
+        {
+            "source",
+            "sourcecode",
+            "sourcerepository",
+            "repository",
+            "code",
+            "github",
+            "gitlab",
+        },
+        {"changelog", "changes", "releasenotes"},
+        {"homepage", "home"},
+    ):
+        sources = {
+            source
+            for label, url in links.items()
+            if re.sub(r"[^a-z]", "", label.lower()) in labels
+            and isinstance(url, str)
+            and (source := _repository_source(url))
+        }
         if sources:
             return release_url, next(iter(sources)) if len(sources) == 1 else None
     return release_url, None

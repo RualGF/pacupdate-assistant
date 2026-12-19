@@ -6,7 +6,7 @@ import subprocess
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urldefrag
+from urllib.parse import urldefrag, urljoin, urlsplit
 from xml.etree import ElementTree
 
 from models import PackageUpdate
@@ -22,8 +22,12 @@ def _installation_option(installation: str) -> str:
 def _list_rows(args: list[str], columns: int) -> list[list[str]] | None:
     try:
         result = subprocess.run(
-            ["flatpak", *args], capture_output=True, text=True, check=True,
-            env={**os.environ, "LC_ALL": "C"}, timeout=15,
+            ["flatpak", *args],
+            capture_output=True,
+            text=True,
+            check=True,
+            env={**os.environ, "LC_ALL": "C"},
+            timeout=15,
         )
     except FileNotFoundError:
         return []
@@ -38,7 +42,10 @@ def _is_extension(ref: str, scope: str) -> bool:
     try:
         result = subprocess.run(
             ["flatpak", "info", "--show-metadata", scope, "--", ref],
-            capture_output=True, text=True, check=True, timeout=5,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
         )
     except (OSError, subprocess.SubprocessError):
         return False
@@ -52,7 +59,8 @@ def get_flatpak_updates(sources: dict[str, str]) -> tuple[list[PackageUpdate], b
         if source.startswith("flatpak:")
     }
     local_rows = _list_rows(
-        ["list", "--columns=ref:f,version:f,origin:f,installation:f,options:f"], 5,
+        ["list", "--columns=ref:f,version:f,origin:f,installation:f,options:f"],
+        5,
     )
     if local_rows is None:
         return [], True
@@ -61,17 +69,26 @@ def get_flatpak_updates(sources: dict[str, str]) -> tuple[list[PackageUpdate], b
     for ref, version, origin, installation, options in local_rows:
         if not (ref and origin and installation):
             continue
+        full_ref = ref
         if ref.count("/") == 2:
             kind = "runtime" if "runtime" in options.split(",") else "app"
-            ref = f"{kind}/{ref}"
-        installed.setdefault((origin, installation), {})[ref] = version
+            full_ref = f"{kind}/{ref}"
+        installed.setdefault((origin, installation), {})[full_ref] = version
 
     updates = []
     failed = False
     for (origin, installation), apps in installed.items():
         scope = _installation_option(installation)
         remote_rows = _list_rows(
-            ["remote-ls", "--updates", scope, "--columns=ref:f,name:f,version:f", "--", origin], 3,
+            [
+                "remote-ls",
+                "--updates",
+                scope,
+                "--columns=ref:f,name:f,version:f",
+                "--",
+                origin,
+            ],
+            3,
         )
         if remote_rows is None:
             failed = True
@@ -81,25 +98,39 @@ def get_flatpak_updates(sources: dict[str, str]) -> tuple[list[PackageUpdate], b
                 continue
             kind, app_ref = ref.split("/", 1)
             app = app_ref.split("/", 1)[0]
-            updates.append(PackageUpdate(
-                name=names.get(app, app), old_pkgver=apps[ref], old_pkgrel="",
-                new_pkgver=version, new_pkgrel="",
-                flatpak_ref=app_ref,
-                flatpak_installation=installation,
-                flatpak_origin=origin,
-                flatpak_kind=kind,
-                flatpak_name=display_name,
-                flatpak_extension=kind == "runtime" and _is_extension(ref, scope),
-            ))
+            updates.append(
+                PackageUpdate(
+                    name=names.get(app, app),
+                    old_pkgver=apps[ref],
+                    old_pkgrel="",
+                    new_pkgver=version,
+                    new_pkgrel="",
+                    flatpak_ref=app_ref,
+                    flatpak_installation=installation,
+                    flatpak_origin=origin,
+                    flatpak_kind=kind,
+                    flatpak_name=display_name,
+                    flatpak_extension=kind == "runtime" and _is_extension(ref, scope),
+                )
+            )
     return updates, failed
 
 
 def _appstream_directory(update: PackageUpdate) -> Path | None:
     try:
         result = subprocess.run(
-            ["flatpak", "info", "--show-location", _installation_option(update.flatpak_installation),
-             "--", f"{update.flatpak_kind}/{update.flatpak_ref}"],
-            capture_output=True, text=True, check=True, timeout=5,
+            [
+                "flatpak",
+                "info",
+                "--show-location",
+                _installation_option(update.flatpak_installation),
+                "--",
+                f"{update.flatpak_kind}/{update.flatpak_ref}",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -120,7 +151,10 @@ def _appstream_release(catalog: Path, ref: str, version: str) -> dict | None:
             for event, component in events:
                 if event != "end" or component.tag != "component":
                     continue
-                if any(bundle.text == ref for bundle in component.findall("bundle[@type='flatpak']")):
+                if any(
+                    bundle.text == ref
+                    for bundle in component.findall("bundle[@type='flatpak']")
+                ):
                     for release in component.findall("./releases/release"):
                         if release.get("version") == version:
                             return appstream_notes(release)
@@ -139,21 +173,82 @@ def fetch_release_notes(update: PackageUpdate, settings: dict[str, str]) -> dict
         catalog = directory / "appstream.xml"
         if not catalog.is_file():
             catalog = directory / "appstream.xml.gz"
-        result = _appstream_release(catalog, f"{update.flatpak_kind}/{update.flatpak_ref}", update.new_pkgver)
+        result = _appstream_release(
+            catalog, f"{update.flatpak_kind}/{update.flatpak_ref}", update.new_pkgver
+        )
         if result:
             return result
 
+    return _web_notes(update.new_pkgver, settings)
+
+
+def _web_notes(version: str, settings: dict[str, str]) -> dict | None:
     url = settings.get("url")
-    platform = settings.get("platform")
-    if settings.get("format") != "release-tables" or not url or not platform:
+    if not url:
+        return None
+    format_name = settings.get("format")
+    title = settings.get("title", "")
+    if format_name == "release-links":
+        if "{version}" not in title:
+            return None
+    elif format_name != "release-tables" or not settings.get("platform"):
         return None
     response = fetch_notes_response(url, "La página oficial", timeout=8)
     if response is None:
-        return notes_diagnostic("source_missing", "La página oficial configurada no está accesible.")
-    return parse_release_tables(response.text, update.new_pkgver, url, platform)
+        return notes_diagnostic(
+            "source_missing", "La página oficial configurada no está accesible."
+        )
+    if format_name == "release-links":
+        parser = ReleaseLinks(url, title.replace("{version}", version))
+        parser.feed(response.text)
+        parser.close()
+        return {"type": "link", "url": parser.link} if parser.link else None
+    return parse_release_tables(response.text, version, url, settings["platform"])
 
 
-JSON_LD = re.compile(r'<script\b[^>]*\btype=["\']application/ld\+json["\'][^>]*>(.*?)</script>', re.I | re.S)
+class ReleaseLinks(HTMLParser):
+    """Busca el título exacto de una versión en un índice del mismo sitio."""
+
+    def __init__(self, url: str, title: str):
+        super().__init__()
+        self.url = url
+        self.title = title
+        self.link = ""
+        self.href = ""
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self.href = dict(attrs).get("href") or ""
+            self.parts = []
+
+    def handle_data(self, data):
+        if self.href:
+            self.parts.append(data)
+
+    def handle_endtag(self, tag):
+        if tag != "a" or not self.href:
+            return
+        href = self.href
+        self.href = ""
+        if self.link or " ".join("".join(self.parts).split()) != self.title:
+            return
+        try:
+            link = urljoin(self.url, href)
+            target = urlsplit(link)
+        except ValueError:
+            return
+        if (
+            target[:2] == urlsplit(self.url)[:2]
+            and urldefrag(link).url != urldefrag(self.url).url
+        ):
+            self.link = link
+
+
+JSON_LD = re.compile(
+    r'<script\b[^>]*\btype=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+    re.IGNORECASE | re.DOTALL,
+)
 
 
 def _normalize_release_version(value: str) -> str:
@@ -215,21 +310,48 @@ class ReleaseTables(HTMLParser):
             self.table = None
 
 
-def parse_release_tables(html: str, version: str, url: str, platform: str) -> dict | None:
-    platform = platform.casefold()
-    platform_pattern = re.compile(rf"\b{re.escape(platform)}\b", re.I)
-
+def _article_html(html: str) -> str:
     for script in JSON_LD.finditer(html):
         try:
             article = json.loads(script[1])
         except ValueError:
             continue
         if isinstance(article, dict) and isinstance(article.get("articleBody"), str):
-            html = article["articleBody"]
-            break
+            return article["articleBody"]
+
+    return html
+
+
+def _platform_notes(
+    table: Table, headings: list[str], platform_pattern: re.Pattern[str]
+) -> list[str]:
+    notes = []
+    description = headings.index("description")
+    platforms = headings.index("platforms")
+    title = headings.index("feature title") if "feature title" in headings else None
+    for row in table.rows[1:]:
+        if len(row) != len(headings):
+            continue
+        if not platform_pattern.search(row[platforms]):
+            continue
+        body = " ".join(row[description].split())
+        if body:
+            if title is not None and row[title]:
+                body = f"**{' '.join(row[title].split())}** — {body}"
+            notes.append(f"- {body}")
+
+    return notes
+
+
+def parse_release_tables(
+    html: str, version: str, url: str, platform: str
+) -> dict | None:
+    platform = platform.casefold()
+    platform_pattern = re.compile(rf"\b{re.escape(platform)}\b", re.IGNORECASE)
 
     parser = ReleaseTables()
-    parser.feed(html)
+    parser.feed(_article_html(html))
+    parser.close()
     found: Table | None = None
     notes = []
     for table in parser.tables:
@@ -238,22 +360,13 @@ def parse_release_tables(html: str, version: str, url: str, platform: str) -> di
             break
         if platform in headings:
             column = headings.index(platform)
-            if any(len(row) > column and _normalize_release_version(row[column]) == version for row in table.rows[1:]):
+            if any(
+                len(row) > column and _normalize_release_version(row[column]) == version
+                for row in table.rows[1:]
+            ):
                 found = table
         elif found is not None and {"description", "platforms"} <= set(headings):
-            description = headings.index("description")
-            platforms = headings.index("platforms")
-            title = headings.index("feature title") if "feature title" in headings else None
-            for row in table.rows[1:]:
-                if len(row) != len(headings):
-                    continue
-                if not platform_pattern.search(row[platforms]):
-                    continue
-                body = " ".join(row[description].split())
-                if body:
-                    if title is not None and row[title]:
-                        body = f"**{' '.join(row[title].split())}** — {body}"
-                    notes.append(f"- {body}")
+            notes.extend(_platform_notes(table, headings, platform_pattern))
 
     if found is None or not notes:
         return None

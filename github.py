@@ -1,16 +1,32 @@
 import json
 import re
-from typing import Optional
 from urllib.parse import quote, urlencode, urlsplit
 
-from release_notes import (NotesLookupError, combine_version_notes, earlier_release_notes, fetch_notes_response,
-                           find_file_notes, matching_tag, notes_diagnostic, notes_objects, published_notes, range_start)
+from release_notes import (
+    NotesLookupError,
+    combine_version_notes,
+    earlier_release_notes,
+    fetch_notes_response,
+    find_file_notes,
+    matching_tag,
+    notes_diagnostic,
+    notes_objects,
+    published_notes,
+    range_start,
+    resolve_tag_notes,
+    validate_release,
+)
 
-GITHUB_REPO_RE = re.compile(r"github\.com/([\w.-]+/[\w.-]+?)(?:\.git|/archive|/releases|[\"'])")
-URL_FIELD_RE = re.compile(r'^\s*url\s*=\s*["\']?(https?://github\.com/([\w.-]+/[\w.-]+?))/?["\']?\s*$', re.MULTILINE)
+GITHUB_REPO_RE = re.compile(
+    r"github\.com/([\w.-]+/[\w.-]+?)(?:\.git|/archive|/releases|[\"'])"
+)
+URL_FIELD_RE = re.compile(
+    r'^\s*url\s*=\s*["\']?(https?://github\.com/([\w.-]+/[\w.-]+?))/?["\']?\s*$',
+    re.MULTILINE,
+)
 
 
-def _extract_repo(pkgbuild_text: str) -> Optional[str]:
+def _extract_repo(pkgbuild_text: str) -> str | None:
     url_match = URL_FIELD_RE.search(pkgbuild_text)
     if url_match:
         return url_match.group(2)
@@ -18,28 +34,38 @@ def _extract_repo(pkgbuild_text: str) -> Optional[str]:
     return source_match.group(1) if source_match else None
 
 
-def _fetch(url: str, headers: dict) -> Optional[str]:
+def _fetch(url: str, headers: dict) -> str | None:
     host = urlsplit(url).hostname
     services = {"aur.archlinux.org": "AUR", "gitlab.archlinux.org": "GitLab de Arch"}
     response = fetch_notes_response(url, services.get(host, "GitHub"), headers=headers)
     return response.text if response is not None else None
 
 
-def discover_github_repo(pkgname: str, pkgbase: str, is_foreign: bool, installed_from: str) -> Optional[str]:
+def discover_github_repo(
+    pkgname: str, pkgbase: str, is_foreign: bool, installed_from: str
+) -> str | None:
     candidates = []
     if is_foreign:
-        candidates.append(f"https://aur.archlinux.org/cgit/aur.git/plain/PKGBUILD?h={pkgbase}")
+        candidates.append(
+            f"https://aur.archlinux.org/cgit/aur.git/plain/PKGBUILD?h={pkgbase}"
+        )
     else:
         if installed_from.startswith("cachyos"):
-            candidates.append(f"https://raw.githubusercontent.com/CachyOS/CachyOS-PKGBUILDS/master/{pkgbase}/PKGBUILD")
-        candidates.append(f"https://gitlab.archlinux.org/archlinux/packaging/packages/{pkgbase}/-/raw/main/PKGBUILD")
+            candidates.append(
+                f"https://raw.githubusercontent.com/CachyOS/CachyOS-PKGBUILDS/master/{pkgbase}/PKGBUILD"
+            )
+        candidates.append(
+            f"https://gitlab.archlinux.org/archlinux/packaging/packages/{pkgbase}/-/raw/main/PKGBUILD"
+        )
 
     failure = None
     for url in candidates:
         try:
             text = _fetch(url, headers={})
             if text and text.lstrip().lower().startswith(("<!doctype html", "<html")):
-                raise NotesLookupError(f"{urlsplit(url).hostname} devolvió HTML en lugar del PKGBUILD.")
+                raise NotesLookupError(
+                    f"{urlsplit(url).hostname} devolvió HTML en lugar del PKGBUILD."
+                )
         except NotesLookupError as error:
             failure = error
             continue
@@ -49,18 +75,25 @@ def discover_github_repo(pkgname: str, pkgbase: str, is_foreign: bool, installed
         raise failure
     return None
 
-def verify_repo(repo: str, pkgname: str, known_version: Optional[str], token: Optional[str]) -> dict:
+
+def verify_repo(
+    repo: str, pkgname: str, known_version: str | None, token: str | None
+) -> dict:
     checks = {"name_similarity": False, "version_found": False}
 
     repo_project = repo.split("/")[-1].lower()
-    checks["name_similarity"] = pkgname.lower() in repo_project or repo_project in pkgname.lower()
+    checks["name_similarity"] = (
+        pkgname.lower() in repo_project or repo_project in pkgname.lower()
+    )
 
     if known_version:
         headers = {"Authorization": f"Bearer {token}"} if token else {}
         tags = _fetch_json(f"https://api.github.com/repos/{repo}/tags", headers)
         tags = notes_objects(tags, "name", "GitHub") if tags is not None else []
         version_core = known_version.rsplit("-", 1)[0].split(":")[-1]
-        checks["version_found"] = any(matching_tag(tag["name"], version_core, repo_project) for tag in tags)
+        checks["version_found"] = any(
+            matching_tag(tag["name"], version_core, repo_project) for tag in tags
+        )
 
     # version_found es la señal fuerte: por sí sola ya basta para "high".
     # name_similarity solo desempata cuando no pudimos verificar versión.
@@ -73,8 +106,10 @@ def verify_repo(repo: str, pkgname: str, known_version: Optional[str], token: Op
 
     return checks
 
+
 def is_trustworthy(confidence: str) -> bool:
     return confidence in ("high", "medium")
+
 
 def _fetch_json(url: str, headers: dict):
     text = _fetch(url, headers)
@@ -83,55 +118,140 @@ def _fetch_json(url: str, headers: dict):
     try:
         data = json.loads(text)
     except ValueError as error:
-        raise NotesLookupError("GitHub devolvió una respuesta JSON inválida.") from error
+        raise NotesLookupError(
+            "GitHub devolvió una respuesta JSON inválida."
+        ) from error
     if data is None:
         raise NotesLookupError("GitHub devolvió una respuesta vacía.")
     return data
 
 
-def fetch_cachyos_kernel_notes(base: str, old_version: str, new_version: str, token: Optional[str]) -> dict:
-    metadata_url = f"https://raw.githubusercontent.com/CachyOS/linux-cachyos/master/{base}/.SRCINFO"
-    missing = notes_diagnostic("version_missing", "Sin notas de CachyOS verificadas para este cambio.")
-    metadata = _fetch(metadata_url, {})
-    if metadata is None:
-        return missing
+def _cachyos_kernel_metadata(base: str, version: str, headers: dict) -> str | None:
+    path = f"{base}/.SRCINFO"
+    raw_url = "https://raw.githubusercontent.com/CachyOS/linux-cachyos"
 
-    fields = dict(re.findall(r"^\s*(pkgbase|pkgver|pkgrel) = (\S+)$", metadata, re.MULTILINE))
-    if fields.get("pkgbase") != base or f"{fields.get('pkgver')}-{fields.get('pkgrel')}" != new_version:
-        return missing
+    def matching_metadata(ref: str) -> str | None:
+        metadata = _fetch(f"{raw_url}/{ref}/{path}", {})
+        if metadata is None:
+            return None
+        fields = dict(
+            re.findall(r"^\s*(pkgbase|pkgver|pkgrel) = (\S+)$", metadata, re.MULTILINE)
+        )
+        if (
+            fields.get("pkgbase") == base
+            and f"{fields.get('pkgver')}-{fields.get('pkgrel')}" == version
+        ):
+            return metadata
+        return None
 
-    repo = "CachyOS/linux"
-    tag_pattern = r"cachyos-(\d+\.\d+\.\d+)-(\d+)"
-    source = re.search(
-        rf"^\s*source = https://github\.com/{repo}/releases/download/({tag_pattern})/\1\.tar\.gz$",
-        metadata, re.MULTILINE,
+    if metadata := matching_metadata("master"):
+        return metadata
+
+    # Los mirrors pueden ofrecer una compilación anterior a la de master.
+    query = urlencode({"path": path, "per_page": 10})
+    history = _fetch_json(
+        f"https://api.github.com/repos/CachyOS/linux-cachyos/commits?{query}", headers
     )
-    if not source or source[2] != fields["pkgver"]:
-        return missing
+    if history is not None:
+        for item in notes_objects(history, "sha", "GitHub"):
+            if not re.fullmatch(r"[a-f0-9]{40}", item["sha"]):
+                continue
+            if metadata := matching_metadata(item["sha"]):
+                return metadata
+    return None
 
-    tag, version, revision = source.groups()
+
+def _cachyos_kernel_changes(body: str | None) -> str | None:
+    if body is not None and not isinstance(body, str):
+        raise NotesLookupError(
+            "GitHub devolvió notas inesperadas para el kernel de CachyOS."
+        )
+    body = (body or "").replace("\r\n", "\n")
+    heading = re.search(
+        r"^(#{1,6})[ \t]+Changes since\b[^\n]*\n", body, re.MULTILINE | re.IGNORECASE
+    )
+    if heading is None:
+        return None
+    section = body[heading.end() :]
+    next_heading = re.search(rf"^#{{1,{len(heading[1])}}}[ \t]+", section, re.MULTILINE)
+    if next_heading:
+        section = section[: next_heading.start()]
+    return published_notes(section)
+
+
+KERNEL_REPO = "CachyOS/linux"
+KERNEL_TAG_PATTERN = r"cachyos-(\d+\.\d+\.\d+)-(\d+)"
+
+
+def _kernel_source_tag(
+    base: str, new_version: str, headers: dict
+) -> tuple[str, str, str] | None:
+    metadata = _cachyos_kernel_metadata(base, new_version, headers)
+    if metadata is None:
+        return None
+
+    source = re.search(
+        rf"^\s*source = https://github\.com/{KERNEL_REPO}/releases/download/({KERNEL_TAG_PATTERN})/\1\.tar\.gz$",
+        metadata,
+        re.MULTILINE,
+    )
+    if not source or source[2] != new_version.rpartition("-")[0]:
+        return None
+
+    return source.groups()
+
+
+def fetch_cachyos_kernel_notes(
+    base: str, old_version: str, new_version: str, token: str | None
+) -> dict:
+    missing = notes_diagnostic(
+        "version_missing", "Sin notas de CachyOS verificadas para este cambio."
+    )
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    source = _kernel_source_tag(base, new_version, headers)
+    if source is None:
+        return missing
+    tag, version, revision = source
     old_pkgver, _, old_pkgrel = old_version.rpartition("-")
     same_version = old_pkgver == version
-    if same_version and (not old_pkgrel.isdecimal() or int(revision) <= int(old_pkgrel)):
+    if same_version and (
+        not old_pkgrel.isdecimal() or int(revision) <= int(old_pkgrel)
+    ):
         return missing
 
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    api = f"https://api.github.com/repos/{KERNEL_REPO}"
+    target_tag = tag
+    fallback = missing
     entries = []
     while True:
-        release = _fetch_json(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", headers)
-        if release is None:
+        release = _release_by_tag(api, tag, headers)
+        if release is None or release.get("draft") or release.get("prerelease"):
             break
-        if not isinstance(release, dict) or release.get("tag_name") != tag:
-            raise NotesLookupError("GitHub devolvió una publicación inesperada para el kernel de CachyOS.")
         raw_body = release.get("body")
-        if raw_body is not None and not isinstance(raw_body, str):
-            raise NotesLookupError("GitHub devolvió notas inesperadas para el kernel de CachyOS.")
-        body = published_notes(raw_body)
-        if release.get("draft") or release.get("prerelease") or not body:
-            break
-        entries.append({"type": "text", "body": body, "version": tag.removeprefix("cachyos-"),
-                        "url": f"https://github.com/{repo}/releases/tag/{tag}"})
-        previous = re.search(rf"^Previous release: `{tag_pattern}`\s*$", body, re.MULTILINE)
+        url = f"https://github.com/{KERNEL_REPO}/releases/tag/{tag}"
+        body = _cachyos_kernel_changes(raw_body)
+        if body:
+            entries.append(
+                {
+                    "type": "text",
+                    "body": body,
+                    "version": tag.removeprefix("cachyos-"),
+                    "url": url,
+                }
+            )
+        elif tag == target_tag:
+            fallback = {
+                **notes_diagnostic(
+                    "version_missing",
+                    "Publicación de CachyOS localizada sin resumen de cambios.",
+                ),
+                "url": url,
+            }
+        previous = re.search(
+            rf"^Previous release: `{KERNEL_TAG_PATTERN}`\s*$",
+            raw_body or "",
+            re.MULTILINE,
+        )
         if not same_version or not previous or previous[1] != version:
             break
         previous_revision = int(previous[2])
@@ -140,22 +260,23 @@ def fetch_cachyos_kernel_notes(base: str, old_version: str, new_version: str, to
         revision = previous[2]
         tag = f"cachyos-{version}-{revision}"
 
-    if len(entries) > 1:
-        return {"type": "range", "entries": entries, "fallback": None, "target_found": True}
-    return entries[0] if entries else missing
+    target_found = bool(
+        entries and entries[0]["version"] == target_tag.removeprefix("cachyos-")
+    )
+    if entries and (len(entries) > 1 or not target_found):
+        return {
+            "type": "range",
+            "entries": entries,
+            "fallback": None if target_found else fallback,
+            "target_found": target_found,
+        }
+    return entries[0] if entries else fallback
 
 
-def fetch_release_notes(repo: str, version: str, token: Optional[str], notes_file: str | None = None, *,
-                        old_version: str | None = None, prefer_file: bool = False) -> Optional[dict]:
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
-    old = range_start(old_version, version)
-    version = version.split(":")[-1]
-    if not version:
-        return None
-    project = repo.rsplit("/", 1)[-1]
-    api = f"https://api.github.com/repos/{repo}"
-    web = f"https://github.com/{repo}"
-
+def _lookup_releases(
+    api: str, project: str, version: str, old: str | None, headers: dict
+):
+    """Prueba primero la etiqueta exacta y conserva sus notas si falla el listado."""
     checked_tags = set()
     release = None
     direct_error = None
@@ -168,22 +289,66 @@ def fetch_release_notes(repo: str, version: str, token: Optional[str], notes_fil
     except NotesLookupError as error:
         direct_error = error
 
-    earlier = {}
-    if release is None or (old and not _consecutive_patch(old, version)):
-        try:
-            releases = _fetch_json(f"{api}/releases?per_page=100", headers)
-            if releases is None:
-                if release is None:
-                    return notes_diagnostic("repository_missing", "El repositorio de GitHub no está accesible.")
-            else:
-                releases = notes_objects(releases, "tag_name", "GitHub")
-                earlier = earlier_release_notes(releases, project, old, version, "body",
-                                                lambda item: item.get("html_url") or "")
-                if release is None:
-                    release = next((item for item in releases if matching_tag(item["tag_name"], version, project)), None)
-        except NotesLookupError as error:
-            if release is None:
-                return (direct_error or error).as_result()
+    if release is not None and (not old or _consecutive_patch(old, version)):
+        return release, {}, checked_tags
+    try:
+        releases = _fetch_json(f"{api}/releases?per_page=100", headers)
+        if releases is None:
+            return (release, {}, checked_tags) if release is not None else None
+        releases = notes_objects(releases, "tag_name", "GitHub")
+        earlier = earlier_release_notes(
+            releases,
+            project,
+            old,
+            version,
+            "body",
+            lambda item: item.get("html_url") or "",
+        )
+        if release is None:
+            release = next(
+                (
+                    item
+                    for item in releases
+                    if matching_tag(item["tag_name"], version, project)
+                ),
+                None,
+            )
+        return release, earlier, checked_tags
+    except NotesLookupError as error:
+        if release is not None:
+            return release, {}, checked_tags
+        if direct_error is not None:
+            raise direct_error from error
+        raise
+
+
+def fetch_release_notes(
+    repo: str,
+    version: str,
+    token: str | None,
+    notes_file: str | None = None,
+    *,
+    old_version: str | None = None,
+    prefer_file: bool = False,
+) -> dict | None:
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    old = range_start(old_version, version)
+    version = version.split(":")[-1]
+    if not version:
+        return None
+    project = repo.rsplit("/", 1)[-1]
+    api = f"https://api.github.com/repos/{repo}"
+    web = f"https://github.com/{repo}"
+
+    try:
+        lookup = _lookup_releases(api, project, version, old, headers)
+    except NotesLookupError as error:
+        return error.as_result()
+    if lookup is None:
+        return notes_diagnostic(
+            "repository_missing", "El repositorio de GitHub no está accesible."
+        )
+    release, earlier, checked_tags = lookup
     tag = release["tag_name"] if release else None
     try:
         if tag is None:
@@ -196,45 +361,52 @@ def fetch_release_notes(repo: str, version: str, token: Optional[str], notes_fil
             diagnostic["url"] = f"{web}/tree/{quote(tag, safe='')}"
         return combine_version_notes(version, diagnostic, earlier)
     if not tag:
-        missing = notes_diagnostic("version_missing", "GitHub no muestra una publicación ni una etiqueta para esta versión.")
+        missing = notes_diagnostic(
+            "version_missing",
+            "GitHub no muestra una publicación ni una etiqueta para esta versión.",
+        )
         return combine_version_notes(version, missing, earlier)
 
     ref = quote(tag, safe="")
-    url = f"{web}/tree/{ref}"
-    release_notes = None
-    if release:
-        url = release.get("html_url") or url
-        body = published_notes(release.get("body"))
-        if body:
-            release_notes = {"type": "text", "body": body, "url": url}
-            if not prefer_file:
-                return combine_version_notes(version, release_notes, earlier)
+    url = (release or {}).get("html_url") or f"{web}/tree/{ref}"
+    body = (release or {}).get("body")
 
-    def list_files():
-        tree = _fetch_json(f"{api}/git/trees/{ref}?recursive=1", headers)
-        if tree is None:
-            return []
-        if not isinstance(tree, dict):
-            raise NotesLookupError("GitHub devolvió un árbol de archivos inesperado.")
-        files = notes_objects(tree.get("tree"), "path", "GitHub")
-        return (item["path"] for item in files if item.get("type") == "blob" and item.get("size", 0) <= 1_000_000)
+    def read_notes():
+        return find_file_notes(
+            version,
+            notes_file,
+            lambda: _list_files(api, ref, headers),
+            lambda path: _fetch(
+                f"{api}/contents/{quote(path)}?{urlencode({'ref': tag})}",
+                {**headers, "Accept": "application/vnd.github.raw+json"},
+            ),
+            lambda path: f"{web}/blob/{ref}/{quote(path)}",
+            old_version=old,
+            section_url=_markdown_section_url if prefer_file else None,
+        )
 
-    def read_file(path):
-        query = urlencode({"ref": tag})
-        return _fetch(f"{api}/contents/{quote(path)}?{query}", {**headers, "Accept": "application/vnd.github.raw+json"})
+    return resolve_tag_notes(
+        version, url, body, earlier, read_notes, prefer_file=prefer_file
+    )
 
-    try:
-        result = find_file_notes(version, notes_file, list_files, read_file,
-                                 lambda path: f"{web}/blob/{ref}/{quote(path)}", old_version=old,
-                                 section_url=_markdown_section_url if prefer_file else None)
-    except NotesLookupError as error:
-        result = {**error.as_result(), "url": url}
-    if prefer_file and result and result["type"] == "range":
-        earlier.update((entry["version"], entry) for entry in result["entries"] if entry["version"] != version)
-    exact_file_notes = result and (result["type"] == "text" or (result["type"] == "range" and result["target_found"]))
-    if release_notes and not exact_file_notes:
-        result = release_notes
-    return combine_version_notes(version, result or {"type": "reference", "url": url}, earlier)
+
+def _list_files(api: str, ref: str, headers: dict):
+    tree = _fetch_json(f"{api}/git/trees/{ref}?recursive=1", headers)
+    if tree is None:
+        return []
+    if not isinstance(tree, dict):
+        raise NotesLookupError("GitHub devolvió un árbol de archivos inesperado.")
+    files = notes_objects(tree.get("tree"), "path", "GitHub")
+    paths = []
+    for item in files:
+        if item.get("type") != "blob":
+            continue
+        size = item.get("size", 0)
+        if not isinstance(size, int) or size < 0:
+            raise NotesLookupError("GitHub devolvió un tamaño de archivo inválido.")
+        if size <= 1_000_000:
+            paths.append(item["path"])
+    return paths
 
 
 def _markdown_section_url(url: str, title: str) -> str:
@@ -243,7 +415,9 @@ def _markdown_section_url(url: str, title: str) -> str:
 
 
 def _consecutive_patch(old: str, new: str) -> bool:
-    if not all(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) for version in (old, new)):
+    if not all(
+        re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) for version in (old, new)
+    ):
         return False
     old_series, old_patch = old.rsplit(".", 1)
     new_series, new_patch = new.rsplit(".", 1)
@@ -252,9 +426,7 @@ def _consecutive_patch(old: str, new: str) -> bool:
 
 def _release_by_tag(api: str, tag: str, headers: dict) -> dict | None:
     release = _fetch_json(f"{api}/releases/tags/{quote(tag, safe='')}", headers)
-    if release is not None and (not isinstance(release, dict) or release.get("tag_name") != tag):
-        raise NotesLookupError("GitHub devolvió una publicación inesperada.")
-    return release
+    return validate_release(release, tag, "GitHub")
 
 
 def _find_tag(api: str, project: str, version: str, headers: dict) -> str | None:

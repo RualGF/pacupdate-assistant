@@ -28,6 +28,13 @@ applications:
   
   okular: {}
 
+  com.dropbox.Client:
+    source: "flatpak:com.dropbox.Client"
+    release_notes:
+      format: release-links
+      url: "https://community.dropbox.com/en/categories/dropbox-desktop-client-builds"
+      title: "Stable Build {version}"
+
   zoom:
     source: "flatpak:us.zoom.Zoom"
     release_notes:
@@ -81,12 +88,17 @@ terminals:
     source: "github:nushell/nushell"
   ghostty:
     source: "template:https://ghostty.org/docs/install/release-notes/{version_dash}"
+  zsh:
+    source: "github:zsh-users/zsh"
+    release_notes:
+      file: "ChangeLog"
 
 development:
   python:
     source: "link:https://docs.python.org/3.14/"
 
-  php: {}
+  php:
+    source: "template:https://www.php.net/ChangeLog-{version_major}.php#{version}"
   vscodium:
     source: "github:VSCodium/vscodium"
 
@@ -230,6 +242,7 @@ gaming:
     source: "github:libretro/bsnes-libretro"
   libretro-play:
     source: "github:jpd002/Play-"
+  libretro-blastem: {}
 
 tools:
   runc:
@@ -262,6 +275,7 @@ tools:
   chwd: {}
   openlinkhub:
     source: "github:jurkovic-nikola/OpenLinkHub"
+  nvtop: {}
 
 drivers:
   nvidia: {source: github:NVIDIA/open-gpu-kernel-modules}

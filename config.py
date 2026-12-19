@@ -1,47 +1,53 @@
-from pathlib import Path
-import yaml
 import os
+from functools import lru_cache
+from pathlib import Path
+
+import yaml
 
 DATA_DIR = Path(__file__).parent / "data"
+
 
 def load_github_token() -> str | None:
     return os.environ.get("GITHUB_TOKEN")
 
-def load_packages_map() -> dict[str, str]:
-    """Devuelve {nombre_paquete: categoria} a partir de packages.yaml"""
-    raw = yaml.safe_load((DATA_DIR / "packages.yaml").read_text())
-    mapping = {}
+
+@lru_cache(maxsize=1)
+def _read_packages(path: Path, _modified_ns: int) -> dict[str, tuple[str, dict]]:
+    """Indexa el YAML una vez y renueva el índice si se edita el archivo."""
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    packages = {}
     for category, entries in raw.items():
-        if category == "python":
-            category = "development"
-        for name in (entries or {}):
-            mapping[name] = category
-    return mapping
+        section = "development" if category == "python" else category
+        for name, metadata in (entries or {}).items():
+            packages[name] = (section, metadata if isinstance(metadata, dict) else {})
+    return packages
+
+
+def _packages() -> dict[str, tuple[str, dict]]:
+    path = DATA_DIR / "packages.yaml"
+    return _read_packages(path, path.stat().st_mtime_ns)
+
+
+def load_packages_map() -> dict[str, str]:
+    return {name: category for name, (category, _) in _packages().items()}
+
 
 def load_packages_sources() -> dict[str, str]:
-    """Devuelve {nombre_paquete: source_string}"""
-    raw = yaml.safe_load((DATA_DIR / "packages.yaml").read_text())
-    sources = {}
-    for category, entries in raw.items():
-        for name, meta in (entries or {}).items():
-            meta = meta or {}
-            src = meta.get("source") if isinstance(meta, dict) else None
-            if src:
-                sources[name] = src
-    return sources
+    return {
+        name: metadata["source"]
+        for name, (_, metadata) in _packages().items()
+        if metadata.get("source")
+    }
 
 
 def load_aliases() -> dict[str, str]:
-    """Nombre real del paquete -> nombre bonito para mostrar"""
     path = DATA_DIR / "aliases.yaml"
-    return yaml.safe_load(path.read_text()) if path.exists() else {}
+    if not path.exists():
+        return {}
+    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
 
 def load_release_notes_settings(name: str) -> dict[str, str]:
-    raw = yaml.safe_load((DATA_DIR / "packages.yaml").read_text())
-    for entries in raw.values():
-        meta = (entries or {}).get(name)
-        if isinstance(meta, dict):
-            settings = meta.get("release_notes")
-            return settings if isinstance(settings, dict) else {}
-    return {}
+    _, metadata = _packages().get(name, ("", {}))
+    settings = metadata.get("release_notes")
+    return settings.copy() if isinstance(settings, dict) else {}
