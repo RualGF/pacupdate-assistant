@@ -1,7 +1,7 @@
 from dotenv import load_dotenv
 
 from cache import ReleaseNotesCache, load_seen_packages, save_seen_packages
-from config import load_packages_sources
+from config import load_group_names, load_packages_sources
 from flatpak import get_flatpak_updates
 from models import PackageUpdate, UpdateCheckError
 from pacman import get_package_bases, get_package_groups, get_package_info
@@ -59,24 +59,24 @@ def main() -> int:
     if issues:
         print("Mostrando las actualizaciones que se pudieron comprobar.")
 
+    native = any(not update.flatpak_ref for update in updates)
+    bases = get_package_bases(updates) if native else {}
+    groups = get_package_groups(load_group_names()) if native else {}
     seen = load_seen_packages()
-    classify_updates(updates, seen)
+    classify_updates(updates, seen, bases=bases, groups=groups)
     save_seen_packages(seen | {u.name for u in updates})
 
     pkg_info = {}
-    bases = {}
     discovery_errors = {}
     group_releases, absorbed = [], set()
     group_rebuilds = []
-    if any(not update.flatpak_ref for update in updates):
+    if native:
         pkg_info = get_package_info()
-        bases = get_package_bases(updates)
         for name, base in bases.items():
             if name in pkg_info:
                 pkg_info[name].base = base
-        groups = get_package_groups()
         group_releases, absorbed = detect_group_releases(
-            updates, groups, bases, sources
+            updates, groups, bases, sources, pkg_info=pkg_info
         )
         group_rebuilds = detect_group_rebuilds(updates, groups, bases)
         representatives = {
@@ -84,16 +84,12 @@ def main() -> int:
             for release in group_releases
             if "representative" in release
         }
-        gear_note_packages = {
-            name
-            for release in group_releases
-            for name in release.get("notes_members", [])
-        }
         candidates = [
             update
             for update in updates
             if update.category != "system"
-            and update.name not in gear_note_packages
+            and not update.family
+            and not update.notes_group
             and (update.name not in absorbed or update.name in representatives)
         ]
         discovery_errors = resolve_github_repos(

@@ -39,6 +39,87 @@ Cada ejecución comprueba las actualizaciones pendientes.
 El informe muestra el texto de notas de hasta 550 caracteres. Para notas más
 largas muestra el enlace a la fuente. Si faltara el enlace, muestra un extracto.
 
+Los paquetes que se actualizan juntos aparecen en la categoría del paquete
+principal. Por ejemplo, `foot` y `foot-terminfo` comparten una entrada en
+Terminales y shells. Si la base no está clasificada, se usa la categoría común
+de los miembros clasificados, la de la familia o, en último lugar, Sistema.
+El contador incluye todos los paquetes, incluso cuando comparten una entrada.
+
+El resumen de rebuilds agrupa cinco o más paquetes de la misma base o grupo
+de pacman cuando coinciden la versión y los dos valores de `pkgrel`.
+
+### Fuentes automáticas
+
+La fuente de `data/packages.yaml` tiene prioridad. Si el paquete requiere
+notas y no tiene una fuente configurada, el asistente comprueba estos datos
+en orden.
+
+1. Repositorio de GitHub o GitLab.com declarado en la web de pacman.
+2. Metadatos de la distribución Python instalada por ese paquete. Para
+   localizar la distribución se consulta `pacman -Ql`, incluso si ejecutas el
+   asistente desde un entorno virtual. Si falta el repositorio, se consulta
+   la versión exacta en PyPI con el nombre de la distribución.
+3. Web o primera descarga de la receta `PKGBUILD`. Se lee como texto. Para
+   aceptar un candidato de GitHub se comprueban tanto el nombre del proyecto
+   como una etiqueta correspondiente a la versión instalada.
+
+Si pacman y Python apuntan a proyectos distintos tras comprobar las
+redirecciones, o si el repositorio está archivado, se muestra un aviso.
+El asistente conserva durante 90 días las asociaciones comprobadas.
+Las entradas antiguas sin fecha se revisan cuando llega una actualización.
+Un cambio en la base, la web o los metadatos de Python adelanta esa revisión.
+Las referencias de PyPI y las búsquedas sin resultado se revisan también
+al cambiar la versión de destino. Los fallos de red se vuelven a intentar
+en la próxima ejecución.
+
+Puedes revisar las fuentes sin actualizar paquetes ni modificar las cachés.
+
+    python3 audit_sources.py
+    python3 audit_sources.py python-numpy python-shtab python-pydantic-core
+
+Sin argumentos se revisan los paquetes instalados con búsqueda automática
+individual en las categorías que muestran notas. Con nombres explícitos
+también puedes revisar paquetes de Sistema. La auditoría consulta las
+fuentes de nuevo para la versión instalada e informa de discrepancias,
+traslados, repositorios archivados y fuentes sin confirmar. Un aviso sobre
+la fuente no determina si una versión concreta tiene notas.
+
+### Familias de paquetes
+
+En `data/packages.yaml` puedes clasificar una familia completa sin enumerar
+sus componentes. Por ejemplo, esta entrada cubre también `bpf`, `cpupower` y
+`hyperv` cuando se actualizan por separado.
+
+```yaml
+tools:
+  linux-tools:
+    group: true
+    description: "Herramientas del kernel Linux"
+```
+
+La categoría individual tiene prioridad. Si falta, se busca la del paquete
+base (`pkgbase`), por ejemplo `foot` para `foot-terminfo`. Después se comprueban
+los grupos de pacman del paquete y de su base. Solo se usan grupos marcados
+con `group: true`, para evitar agrupar programas por pertenecer a colecciones
+generales como `cachyos`. Esta marca también permite agrupar una familia que
+comparte nombre con un paquete, como LLVM, sin separar sus rebuilds.
+
+Los componentes que heredan categoría conservan su propia descripción de
+pacman si aparecen solos. Para compartir notas de forma explícita se usa
+`source: "shared:..."`. Los nombres visibles se editan en `data/aliases.yaml`.
+
+Las variantes `lib32-` se agrupan con su versión nativa cuando ambas están
+pendientes en la misma categoría y coinciden las versiones de origen y destino.
+El asistente comprueba que las dos bases tengan la misma web en pacman o el
+mismo repositorio configurado, o que se haya declarado el vínculo con `shared:`.
+Si solo llega una variante, verás su nombre y su versión. Los cambios exclusivos
+de `pkgrel` se tratan por separado.
+
+En KDE Gear, Plasma, KDE Frameworks y Qt 6 se buscan los apartados de cada
+componente en la página de la versión. En los grupos, los nombres de los
+apartados verificados se pueden pulsar en terminales compatibles con enlaces
+OSC 8. La URL general sigue visible para poder copiarla.
+
 ## Configuración
 
 - `data/packages.yaml` agrupa los paquetes por uso. `development` reúne lenguajes
@@ -49,9 +130,7 @@ largas muestra el enlace a la fuente. Si faltara el enlace, muestra un extracto.
   Los paquetes de `system`, incluidos los que están por clasificar, muestran
   su descripción de pacman. Para ver sus notas, asígnalos a otra categoría.
   Los paquetes `python-*` de `development` muestran la descripción de pacman
-  antes de las notas de versión. Si el buscador no identifica su repositorio,
-  consulta los enlaces de la versión exacta en PyPI y busca las notas en el
-  repositorio de GitHub o GitLab.com indicado por el proyecto.
+  antes de las notas de versión.
   - `github:owner/repo`
   - `gitlab:owner/repo`
   - En GitHub se consulta primero la publicación exacta. Los saltos entre
@@ -72,8 +151,10 @@ largas muestra el enlace a la fuente. Si faltara el enlace, muestra un extracto.
     código fuente del kernel y consulta sus notas publicadas, incluso si solo
     cambia el `pkgrel`.
   - `shared:nombre-del-paquete` para paquetes que siguen la versión y las notas
-    de otro, como los idiomas de Firefox. Si ambos actualizan a la misma versión,
-    el paquete vinculado aparece debajo del principal y se muestran las notas una vez.
+    de otro, como los idiomas de Firefox. Si ambos parten de la misma versión y
+    llegan a la misma, el paquete vinculado aparece debajo del principal y se
+    muestran las notas una vez. Si el idioma se actualiza solo, conserva su
+    propia entrada y consulta la referencia de la aplicación para esa versión.
   - Se detectan las actualizaciones de las aplicaciones, runtimes y extensiones
     Flatpak instalados. Las notas se buscan por versión exacta en AppStream.
     Un runtime o extensión que cambia de compilación dentro de la misma rama

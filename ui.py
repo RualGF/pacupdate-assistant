@@ -4,12 +4,19 @@ from collections import defaultdict
 from rich.console import Console
 from rich.emoji import Emoji
 from rich.markdown import Markdown
+from rich.text import Text
 
 from cache import ReleaseNotesCache, load_github_repo_cache
-from config import load_aliases, load_github_token
+from config import load_aliases, load_descriptions, load_github_token, load_packages_map
 from models import ChangeType, PackageUpdate, VersionBump
 from pacman import get_package_info
-from release_notes import KDE_GEAR_CHANGELOG, NotesLookupError, get_kde_gear_sections
+from release_notes import (
+    COMPONENT_PAGES,
+    NotesLookupError,
+    component_anchors,
+    component_page,
+    component_sections,
+)
 from updater import resolve_one_changelog, shared_notes_parent
 
 console = Console(force_terminal=True)
@@ -26,27 +33,6 @@ CATEGORY_TITLES = {
     "libraries": "🔧 Bibliotecas",
     "system": "⚙️  Sistema",
 }
-PLASMA_CHANGELOG = (
-    "https://kde.org/announcements/changelogs/plasma/{major}/{old}-{new}/"
-)
-GROUP_TITLES = {
-    "kf6": "KDE Frameworks",
-    "kde-applications": "KDE Gear",
-    "qt6": "Qt 6",
-    "gcc": "GCC",
-    "gtk4": "GTK 4",
-    "mariadb": "MariaDB",
-    "pipewire": "PipeWire (audio y vídeo)",
-    "vlc": "VLC",
-}
-GROUP_DESCRIPTIONS = {"linux-tools": "Herramientas del kernel Linux"}
-KDE_GEAR_SECTION_NAMES = {"kdeconnect": "kdeconnect-kde"}
-GROUP_URLS = {
-    "kf6": "https://kde.org/announcements/frameworks/{major}/{version}/",
-    "kde-applications": "https://kde.org/es/announcements/gear/{version}/",
-    "qt6": "https://code.qt.io/cgit/qt/qtreleasenotes.git/about/qt/{version}/release-note.md",
-}
-
 BUMP_ICONS = {
     VersionBump.MAJOR: "🔴 ",  # se deja un espacio al final para que no quede pegado
     VersionBump.SNAPSHOT: "🌀 ",  # el nombre del paquete
@@ -105,29 +91,19 @@ def _update_name(u: PackageUpdate, aliases: dict[str, str]) -> str:
     return f"{name} (Flatpak · {scope})"
 
 
-def _print_gear_notes(u: PackageUpdate, sections: dict[str, set[str]]) -> None:
-    version = u.new_pkgver.split(":")[-1]
-    if version not in sections:
-        try:
-            sections[version] = get_kde_gear_sections(version)
-        except NotesLookupError:
-            sections[version] = set()
-    section = KDE_GEAR_SECTION_NAMES.get(u.name, u.name)
-    if section in sections[version]:
-        url = KDE_GEAR_CHANGELOG.format(version=version)
-        console.print(
-            f"   📝 Notas de la aplicación: {url}#{section}", style="dim", markup=False
-        )
-    else:
-        console.print(
-            "   📝 Changelog completo en el bloque KDE Gear.", style="dim", markup=False
-        )
-
-
 def _print_version_notes(notes: dict, version: str, urls: set[str]) -> None:
     url = notes["url"]
     label = f"Notas de la versión {version}"
-    body = notes.get("body", "")
+    body = notes.get("body") or ""
+    if re.fullmatch(
+        r"https://www\.nvidia\.com/[\w-]+/drivers/details/\d+/?", body.strip()
+    ):
+        console.print(
+            f"   📝 Ficha del controlador {version}: {body.strip()}",
+            style="dim",
+            markup=False,
+        )
+        return
     if body and re.search(r"\.rst(?:[?#]|$)", url, re.IGNORECASE):
         body = _rst_preview(body)
     if notes["type"] == "text" and (len(body) <= NOTES_PREVIEW_LIMIT or not url):
@@ -193,8 +169,8 @@ def _print_note_result(changelog: dict, version: str) -> None:
 
 def _related_key(u: PackageUpdate, name: str) -> tuple[str, ...]:
     if u.change_type is ChangeType.REBUILD:
-        return name, u.old_version, u.new_version
-    return name, u.new_pkgver
+        return name, u.category, u.old_version, u.new_version
+    return name, u.category, u.old_pkgver, u.new_pkgver
 
 
 def _group_related(visible: list[PackageUpdate], sources: dict, package_bases: dict):
@@ -208,6 +184,9 @@ def _group_related(visible: list[PackageUpdate], sources: dict, package_bases: d
     for u in visible:
         source = sources.get(u.name, "")
         parent = shared_notes_parent(source)
+        if u.name.startswith("lib32-"):
+            # La pareja multilib ya se comprobó al agrupar las bases.
+            parent = ""
         if u.change_type is ChangeType.REBUILD:
             base = package_bases.get(u.name, "")
             shares_base = (
@@ -244,22 +223,34 @@ def _print_related(u: PackageUpdate, related: dict, aliases: dict) -> None:
             )
 
 
-def _print_plasma(rel: dict, aliases: dict) -> None:
-    marker = BUMP_ICONS.get(rel["bump"], "🟢 ")
-    console.print(
-        f"{marker}Paquetes de Plasma {rel['old']} → {rel['new']} "
-        f"({rel['count']} paquetes)"
-    )
-    if highlighted := rel.get("highlighted"):
-        names = ", ".join(display_name(name, aliases) for name in highlighted)
-        console.print(f"   Incluye: {names}", style="dim", markup=False)
-    old, new = rel["old"].split(":")[-1], rel["new"].split(":")[-1]
-    major = new.split(".", 1)[0]
-    console.print(
-        f"   [dim]Anuncio: https://kde.org/es/announcements/plasma/{major}/{new}/[/dim]"
-    )
-    url = PLASMA_CHANGELOG.format(major=major, old=old, new=new)
-    console.print(f"   [dim]Changelog: {url}[/dim]")
+def _group_category(rel: dict, categories: dict[str, str]) -> str:
+    """Respeta la categoría del paquete base aunque solo se actualicen sus hijos."""
+    group = rel["group"]
+    if group in categories:
+        return categories[group]
+    representative = rel.get("representative")
+    if representative and (representative.known or representative.category != "system"):
+        return representative.category
+    member_categories = {
+        categories[name] for name in rel.get("members", []) if name in categories
+    }
+    if len(member_categories) == 1:
+        return member_categories.pop()
+    return "system"
+
+
+def _print_component_links(group, names, page, sections, aliases):
+    links = Text("   Apartados: ", style="dim")
+    count = 0
+    for name in names:
+        for index, anchor in enumerate(component_anchors(group, name, sections)):
+            if count:
+                links.append(", " if not index else " / ")
+            label = str(index + 1) if index else display_name(name, aliases)
+            links.append(label, style=f"underline link {page}#{anchor}")
+            count += 1
+    if count:
+        console.print(links)
 
 
 def _print_rebuilds(updates, group_rebuilds, grouped_rebuilds, aliases) -> None:
@@ -275,7 +266,7 @@ def _print_rebuilds(updates, group_rebuilds, grouped_rebuilds, aliases) -> None:
         console.print("[dim]⚙️  Rebuilds (solo cambia el empaquetado):[/dim]")
         for group, members in group_rebuilds:
             sample = members[0]
-            title = GROUP_TITLES.get(group, group)
+            title = display_name(group, aliases)
             console.print(
                 f"   {title} {sample.new_pkgver} · {len(members)} paquetes "
                 f"(pkgrel {sample.old_pkgrel}→{sample.new_pkgrel})",
@@ -304,15 +295,80 @@ class _Report:
         self.cache = load_github_repo_cache()
         self.token = load_github_token()
         self.aliases = load_aliases()
+        self.descriptions = load_descriptions()
         self.shown_notes: dict[tuple[str, str], list[tuple[dict, str]]] = defaultdict(
             list
         )
-        self.gear_notes = {
-            (name, release["old"], release["new"])
-            for release in group_releases
-            for name in release.get("notes_members", [])
+        self.group_pages = {
+            component_page(rel["group"], rel["old"], rel["new"])
+            for rel in group_releases
+            if rel["group"] in COMPONENT_PAGES
         }
-        self.gear_sections: dict[str, set[str]] = {}
+        self.sections: dict[str, dict[str, list[str]]] = {}
+
+    def _sections(self, group, url):
+        if url not in self.sections:
+            try:
+                title = display_name(group, self.aliases)
+                self.sections[url] = component_sections(group, url, title)
+            except NotesLookupError:
+                self.sections[url] = {}
+        return self.sections[url]
+
+    def _component_name(self, group, name):
+        info = self.pkg_info.get(name)
+        if group == "qt6" and info and info.base:
+            return info.base
+        return name
+
+    def _print_component(self, u: PackageUpdate):
+        group = u.notes_group
+        page = component_page(group, u.old_pkgver, u.new_pkgver)
+        sections = self._sections(group, page)
+        component = self._component_name(group, u.name)
+        anchors = component_anchors(group, component, sections)
+        title = display_name(group, self.aliases)
+        if anchors:
+            for anchor in anchors:
+                console.print(
+                    f"   📝 Cambios de {component}: {page}#{anchor}",
+                    style="dim",
+                    markup=False,
+                    soft_wrap=True,
+                )
+        elif page in self.group_pages:
+            label = "Changelog completo" if sections else "Referencia general"
+            console.print(f"   📝 {label} en {title}.", style="dim", markup=False)
+        else:
+            source = self.sources.get(u.name, "")
+            url = source.removeprefix("link:") if source.startswith("link:") else page
+            console.print(
+                f"   Sin apartado verificado. Referencia general: {url}",
+                style="dim",
+                markup=False,
+                soft_wrap=True,
+            )
+
+    def _print_family(self, rel):
+        group = rel["group"]
+        version = rel["new"].split(":")[-1]
+        page = component_page(group, rel["old"], version)
+        sections = self._sections(group, page)
+        if group == "plasma":
+            major = version.split(".")[0]
+            announcement = f"https://kde.org/es/announcements/plasma/{major}/{version}/"
+        elif group == "kde-applications":
+            announcement = f"https://kde.org/es/announcements/gear/{version}/"
+        else:
+            announcement = ""
+        if announcement:
+            console.print(f"   Anuncio: {announcement}", style="dim", markup=False)
+        label = "Changelog completo" if sections else "Referencia general sin verificar"
+        console.print(f"   {label}: {page}", style="dim", markup=False, soft_wrap=True)
+        components = dict.fromkeys(
+            self._component_name(group, name) for name in rel.get("components", [])
+        )
+        _print_component_links(group, components, page, sections, self.aliases)
 
     def _print_update_detail(
         self, u: PackageUpdate, *, show_description: bool = True, group_title: str = ""
@@ -322,18 +378,25 @@ class _Report:
             and not u.flatpak_ref
             and u.name.startswith("python-")
         )
-        if show_description and (u.category == "system" or python_in_development):
+        if show_description:
+            description = self.descriptions.get(u.name)
             info = self.pkg_info.get(u.name)
-            if info and info.description:
-                console.print(f"   {info.description}", style="dim", markup=False)
-        if u.category == "system":
-            return
-
+            if (
+                not description
+                and info
+                and (u.category == "system" or python_in_development or u.family)
+            ):
+                description = info.description
+            if description:
+                console.print(f"   {description}", style="dim", markup=False)
         if (
-            not u.flatpak_ref
-            and (u.name, u.old_pkgver, u.new_pkgver) in self.gear_notes
+            u.notes_group
+            and u.category != "system"
+            and u.change_type is ChangeType.VERSION
         ):
-            _print_gear_notes(u, self.gear_sections)
+            self._print_component(u)
+            return
+        if u.category == "system" or u.family:
             return
 
         changelog = resolve_one_changelog(
@@ -410,26 +473,25 @@ class _Report:
 
     def print_group(self, rel: dict) -> None:
         marker = BUMP_ICONS.get(rel["bump"], "🟢 ")
-        title = GROUP_TITLES.get(rel["group"], rel["group"])
+        group = rel["group"]
+        title = (
+            "Paquetes de Plasma"
+            if group == "plasma"
+            else display_name(group, self.aliases)
+        )
         console.print(
             f"{marker}{title} {rel['old']} → {rel['new']} ({rel['count']} paquetes)"
         )
+        if highlighted := rel.get("highlighted"):
+            names = ", ".join(display_name(name, self.aliases) for name in highlighted)
+            console.print(f"   Incluye: {names}", style="dim", markup=False)
         if members := rel.get("members"):
             console.print("   " + ", ".join(members), style="dim")
-        description = GROUP_DESCRIPTIONS.get(rel["group"])
+        description = self.descriptions.get(group)
         if description:
             console.print(f"   {description}", style="dim", markup=False)
-        template = GROUP_URLS.get(rel["group"])
-        if template:
-            version = rel["new"].split(":")[-1]
-            major = version.split(".")[0]
-            url = template.format(major=major, version=version)
-            if rel["group"] == "kde-applications":
-                changelog = KDE_GEAR_CHANGELOG.format(version=version)
-                console.print(f"   [dim]Anuncio: {url}[/dim]")
-                console.print(f"   [dim]Changelog completo: {changelog}[/dim]")
-            else:
-                console.print(f"   [dim]📝 Notas de versión: {url}[/dim]")
+        if group in COMPONENT_PAGES:
+            self._print_family(rel)
         elif rel["bump"] is VersionBump.SNAPSHOT:
             console.print("   [dim]Instantánea de desarrollo.[/dim]")
         elif representative := rel.get("representative"):
@@ -447,22 +509,21 @@ class _Report:
             )
             by_category[category].append(update)
 
-        plasma = [rel for rel in group_releases if rel["group"] == "plasma"]
-        other_groups = [rel for rel in group_releases if rel["group"] != "plasma"]
+        groups_by_category = defaultdict(list)
+        categories = load_packages_map()
+        for release in group_releases:
+            category = _group_category(release, categories)
+            groups_by_category[category].append(release)
+
         for category, title in CATEGORY_TITLES.items():
             items = by_category.get(category, [])
-            section_groups = plasma if category == "desktop" else []
+            section_groups = groups_by_category.get(category, [])
             if not items and not section_groups:
                 continue
             _print_header(title)
             for update in items:
                 self.print_update(update)
             for rel in section_groups:
-                _print_plasma(rel, self.aliases)
-
-        if other_groups:
-            _print_header("📦 Lanzamientos en bloque")
-            for rel in other_groups:
                 self.print_group(rel)
 
         if unclassified := by_category.get("unclassified"):

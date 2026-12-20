@@ -1,11 +1,12 @@
+import time
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
 
+import discovery
 import flatpak
 import gitlab
-import pypi
 from aur import check_aur_updates
 from cache import (
     ReleaseNotesCache,
@@ -13,25 +14,31 @@ from cache import (
     remember_pending_updates,
     save_github_repo_cache,
 )
-from config import load_github_token, load_packages_map, load_release_notes_settings
+from config import (
+    load_github_token,
+    load_group_names,
+    load_packages_map,
+    load_release_notes_settings,
+)
 from github import (
     discover_github_repo,
     fetch_cachyos_kernel_notes,
     fetch_release_notes,
     is_trustworthy,
-    verify_repo,
 )
 from models import ChangeType, PackageUpdate, VersionBump, dated_git_revision
 from pacman import (
     PackageInfo,
+    PythonDistribution,
     _split_version,
     get_foreign_package_versions,
     get_foreign_packages,
+    get_python_distributions,
     package_update,
     parse_checkupdates,
     run_checkupdates,
 )
-from release_notes import NotesLookupError, notes_diagnostic
+from release_notes import COMPONENT_PAGES, NotesLookupError, notes_diagnostic
 
 MOZILLA_URLS = {
     "firefox": "https://www.firefox.com/en-US/firefox/{version}/releasenotes/",
@@ -40,14 +47,6 @@ MOZILLA_URLS = {
 MIN_GROUP_SIZE = 5  # umbral para considerar que es un release real, no casualidad
 PENDING_DETAILS_LIMIT = 3
 REPOSITORY_SOURCE_PREFIXES = ("github:", "gitlab:", "gitlab-self:")
-EXPLICIT_SOURCE_PREFIXES = (
-    *REPOSITORY_SOURCE_PREFIXES,
-    "link:",
-    "template:",
-    "flatpak:",
-    "shared:",
-    "cachyos-kernel:",
-)
 
 
 def get_updates() -> list[PackageUpdate]:
@@ -124,6 +123,30 @@ def summarize_pending_changes(updates: list[PackageUpdate]) -> str:
     return "\n".join(lines)
 
 
+def discover_source(
+    u: PackageUpdate,
+    info: PackageInfo,
+    dist: PythonDistribution | None,
+    foreign: bool,
+    token: str | None,
+) -> dict:
+    if result := discovery.declared_source(info, dist, token):
+        return result
+    if dist and (result := discovery.pypi_source(dist, u.new_pkgver, token)):
+        return result
+    repo = discover_github_repo(
+        pkgname=u.name,
+        pkgbase=info.base or u.name,
+        is_foreign=foreign,
+        installed_from=info.installed_from,
+    )
+    if repo:
+        return discovery.check_build_source(
+            repo, info.base or u.name, u.old_version, token
+        )
+    return {"repo": None, "confidence": "low", "origin": "PKGBUILD"}
+
+
 def resolve_github_repos(
     updates: list[PackageUpdate],
     pkg_info: dict[str, PackageInfo],
@@ -131,17 +154,16 @@ def resolve_github_repos(
     *,
     foreign: set[str] | None = None,
 ) -> dict[str, str]:
-    candidates = []
-    for update in updates:
-        source = sources.get(update.name, "")
-        if (
-            not update.flatpak_ref
-            and update.change_type is ChangeType.VERSION
-            and update.version_bump is not VersionBump.SNAPSHOT
-            and source != "mozilla"
-            and not source.startswith(EXPLICIT_SOURCE_PREFIXES)
-        ):
-            candidates.append(update)
+    candidates = [
+        u
+        for u in updates
+        if not u.flatpak_ref
+        and u.change_type is ChangeType.VERSION
+        and u.version_bump is not VersionBump.SNAPSHOT
+        and not sources.get(u.name)
+        and not u.notes_group
+        and not u.family
+    ]
     if not candidates:
         return {}
 
@@ -149,37 +171,33 @@ def resolve_github_repos(
     if foreign is None:
         foreign = get_foreign_packages()
     token = load_github_token()
+    distributions = get_python_distributions(
+        [u.name for u in candidates if u.name.startswith("python-")]
+    )
     errors = {}
     changed = False
-
     for u in candidates:
         previous = cache.get(u.name, {})
-        if previous.get("repo") or (
-            previous.get("lookup_completed") and previous.get("version") == u.new_pkgver
+        info = pkg_info.get(u.name, PackageInfo())
+        dist = distributions.get(u.name)
+        identity = discovery.identity(info, dist)
+        if previous.get("identity") == identity and discovery.fresh(
+            previous, u.new_pkgver
         ):
             continue
-        info = pkg_info.get(u.name)
         try:
-            repo = discover_github_repo(
-                pkgname=u.name,
-                pkgbase=info.base if info and info.base else u.name,
-                is_foreign=u.name in foreign,
-                installed_from=info.installed_from if info else "",
-            )
-            if repo:
-                verification = verify_repo(repo, u.name, u.old_version, token)
-                cache[u.name] = {"repo": repo, "confidence": verification["confidence"]}
-            else:
-                cache[u.name] = {
-                    "repo": None,
-                    "confidence": "low",
-                    "version": u.new_pkgver,
-                    "lookup_completed": True,
-                }
-            changed = True
+            result = discover_source(u, info, dist, u.name in foreign, token)
         except NotesLookupError as error:
             errors[u.name] = str(error)
-
+            continue
+        cache[u.name] = {
+            **result,
+            "version": u.new_pkgver,
+            "identity": identity,
+            "lookup_completed": True,
+            "checked_at": time.time(),
+        }
+        changed = True
     if changed:
         save_github_repo_cache(cache)
     return errors
@@ -190,6 +208,8 @@ def detect_group_releases(
     groups: dict[str, str],
     bases: dict[str, str] | None = None,
     sources: dict[str, str] | None = None,
+    *,
+    pkg_info: dict[str, PackageInfo] | None = None,
 ) -> tuple[list[dict], set[str]]:
     bases = bases or {}
     sources = sources or {}
@@ -199,7 +219,8 @@ def detect_group_releases(
     by_base, inherited_groups = _index_package_bases(
         version_updates, groups, bases, sources
     )
-    by_group, plasma_desktop, gear_notes_members = _index_package_groups(
+    _merge_multilib(by_base, sources, pkg_info or {})
+    by_group, plasma_desktop = _index_package_groups(
         version_updates, groups, bases, sources, inherited_groups
     )
     releases, absorbed = [], set()
@@ -216,9 +237,8 @@ def detect_group_releases(
                 "count": len(members),
                 "bump": members[0].version_bump,
                 "highlighted": [u.name for u in highlighted],
+                "components": [u.name for u in members],
             }
-            if group == "kde-applications":
-                release["notes_members"] = gear_notes_members.get((old, new), [])
             releases.append(release)
             absorbed.update(member.name for member in members)
 
@@ -251,53 +271,80 @@ def detect_group_releases(
 def _index_package_bases(version_updates, groups, bases, sources):
     by_base = defaultdict(list)
     inherited_groups = defaultdict(set)
+    categories = load_packages_map()
     for u in version_updates:
-        base = bases.get(u.name)
+        base = bases.get(u.name, u.name)
         if base:
+            if u.known and categories.get(base, u.category) != u.category:
+                continue
             key = (base, u.old_pkgver, u.new_pkgver)
-            if group := groups.get(u.name):
+            if group := groups.get(u.name) or groups.get(base):
                 inherited_groups[key].add(group)
             base_source = sources.get(base, "")
             if sources.get(u.name, "") in {"", base_source}:
-                notes_base = shared_notes_parent(base_source)
                 package_releases = (
                     (u.old_pkgrel, u.new_pkgrel)
                     if base_source.startswith("cachyos-kernel:")
                     else ()
                 )
-                by_base[
-                    notes_base or base, u.old_pkgver, u.new_pkgver, package_releases
-                ].append(u)
+                by_base[base, u.old_pkgver, u.new_pkgver, package_releases].append(u)
 
     return by_base, inherited_groups
+
+
+def _same_project(name, native, sources, pkg_info):
+    source = sources.get(name, "")
+    if source.startswith("shared:"):
+        return shared_notes_parent(source) == native
+    if source != sources.get(native, ""):
+        return False
+    if source.startswith(REPOSITORY_SOURCE_PREFIXES):
+        return True
+    if name not in pkg_info or native not in pkg_info:
+        return False
+    url = pkg_info[name].url.rstrip("/")
+    native_url = pkg_info[native].url.rstrip("/")
+    return url.startswith(("https://", "http://")) and url == native_url
+
+
+def _merge_multilib(by_base, sources, pkg_info):
+    """Solo combina bases presentes en el mismo salto de versión."""
+    for key in list(by_base):
+        base, old, new, revisions = key
+        if not base.startswith("lib32-"):
+            continue
+        native = base.removeprefix("lib32-")
+        target = (native, old, new, revisions)
+        if target not in by_base or not _same_project(base, native, sources, pkg_info):
+            continue
+        native_names = {u.name for u in by_base[target]}
+        if not any(u.name.removeprefix("lib32-") in native_names for u in by_base[key]):
+            continue
+        members = by_base[target] + by_base[key]
+        if len({u.category for u in members}) == 1:
+            by_base[target].extend(by_base.pop(key))
 
 
 def _index_package_groups(version_updates, groups, bases, sources, inherited_groups):
     by_group = defaultdict(list)
     plasma_desktop = defaultdict(list)
-    gear_notes_members = defaultdict(list)
     for u in version_updates:
-        group = groups.get(u.name)
+        base = bases.get(u.name)
+        group = groups.get(u.name) or groups.get(base)
+        if not group:
+            inherited = inherited_groups.get((base, u.old_pkgver, u.new_pkgver), set())
+            group = next(iter(inherited)) if len(inherited) == 1 else None
+        source = sources.get(u.name, "")
+        u.notes_group = ""
+        if group in COMPONENT_PAGES and (not source or source.startswith("link:")):
+            u.notes_group = group
         if u.known:
-            source = sources.get(u.name, "")
             if u.category == "desktop" and group == "plasma" and not source:
                 plasma_desktop[u.old_pkgver, u.new_pkgver].append(u)
-            if (
-                group == "kde-applications"
-                and u.category != "system"
-                and (not source or source.startswith("link:"))
-            ):
-                gear_notes_members[u.old_pkgver, u.new_pkgver].append(u.name)
-            continue
-        if not group:
-            inherited = inherited_groups.get(
-                (bases.get(u.name), u.old_pkgver, u.new_pkgver), set()
-            )
-            group = next(iter(inherited)) if len(inherited) == 1 else None
-        if group:
+        elif group:
             by_group[group, u.old_pkgver, u.new_pkgver].append(u)
 
-    return by_group, plasma_desktop, gear_notes_members
+    return by_group, plasma_desktop
 
 
 def detect_group_rebuilds(
@@ -305,7 +352,8 @@ def detect_group_rebuilds(
     groups: dict[str, str],
     bases: dict[str, str],
 ) -> list[tuple[str, list[PackageUpdate]]]:
-    by_group: dict[tuple[str, str, str, str], list[PackageUpdate]] = defaultdict(list)
+    by_base = defaultdict(list)
+    by_group = defaultdict(list)
     for update in updates:
         if (
             update.flatpak_ref
@@ -314,15 +362,23 @@ def detect_group_rebuilds(
         ):
             continue
         base = bases.get(update.name, "")
-        group = base if base == "vlc" else groups.get(update.name) or groups.get(base)
+        versions = (update.new_pkgver, update.old_pkgrel, update.new_pkgrel)
+        if base:
+            by_base[base, *versions].append(update)
+        group = groups.get(update.name) or groups.get(base)
         if group:
-            key = (group, update.new_pkgver, update.old_pkgrel, update.new_pkgrel)
-            by_group[key].append(update)
-    return [
-        (key[0], members)
-        for key, members in by_group.items()
-        if len(members) >= MIN_GROUP_SIZE
-    ]
+            by_group[group, *versions].append(update)
+
+    # Una base común es más específica que un grupo de pacman.
+    result = []
+    grouped = set()
+    for index in (by_base, by_group):
+        for (name, *_), candidates in index.items():
+            members = [u for u in candidates if u.name not in grouped]
+            if len(members) >= MIN_GROUP_SIZE:
+                result.append((name, members))
+                grouped.update(u.name for u in members)
+    return result
 
 
 def get_aur_updates() -> list[PackageUpdate]:
@@ -392,26 +448,21 @@ def _resolve_one_changelog(
 
     if direct := _direct_notes(u, raw_source):
         return direct
+    if not raw_source:
+        return _automatic_notes(
+            u, cache.get(u.name, {}), discovery_errors.get(u.name), token, notes_cache
+        )
     if not raw_source.startswith(REPOSITORY_SOURCE_PREFIXES):
-        entry = cache.get(u.name)
-        if (
-            u.name not in discovery_errors
-            and entry
-            and entry.get("repo")
-            and is_trustworthy(entry.get("confidence", ""))
-        ):
-            raw_source = f"github:{entry['repo']}"
-        else:
-            return _fallback_notes(
-                u, entry, discovery_errors.get(u.name), token, notes_cache
-            )
+        return notes_diagnostic("unknown_source", "Fuente configurada sin soporte.")
 
-    settings = (
-        load_release_notes_settings(u.name) if u.name in sources or u.known else {}
-    )
+    return _project_notes(u, raw_source, token, notes_cache)
+
+
+def _project_notes(u, source, token, notes_cache):
+    settings = load_release_notes_settings(u.name)
     return _repository_notes(
         u,
-        raw_source,
+        source,
         token,
         settings.get("file"),
         notes_cache,
@@ -477,49 +528,42 @@ def _flatpak_notes(
     )
 
 
-def _fallback_notes(
+def _automatic_notes(
     u: PackageUpdate,
-    entry: dict | None,
+    entry: dict,
     error: str | None,
     token: str | None,
     notes_cache: ReleaseNotesCache | None,
-) -> dict:
-    if u.known and u.category == "development" and u.name.startswith("python-"):
-        notes_file = load_release_notes_settings(u.name).get("file")
-        key = ("pypi", u.name, notes_file, u.old_pkgver, u.new_pkgver)
-        notes = _cached_notes(
-            notes_cache, key, partial(_fetch_pypi_notes, u, token, notes_file)
-        )
-        if notes is not None:
-            return notes
-    if error:
-        return notes_diagnostic("unavailable", error)
-    if entry and entry.get("repo"):
-        return notes_diagnostic(
-            "unverified_source",
-            f"Repositorio localizado sin confirmar como fuente oficial "
-            f"({entry['repo']}).",
-        )
-    return notes_diagnostic("unknown_source", "Fuente oficial sin identificar.")
-
-
-def _fetch_pypi_notes(
-    u: PackageUpdate, token: str | None, notes_file: str | None
 ) -> dict | None:
-    version = u.new_pkgver.split(":")[-1]
-    release = pypi.find_release(u.name.removeprefix("python-"), version)
-    if release is None:
-        return None
-    url, source = release
-    missing = notes_diagnostic(
-        "version_missing",
-        "Versión publicada en PyPI. Sin notas verificadas para esta versión.",
-    )
-    missing["url"] = url
-    if not source:
-        return missing
+    if error or not discovery.fresh(entry, u.new_pkgver):
+        entry = _python_alternative(u, token) or {}
+        if error and not entry:
+            return notes_diagnostic("unavailable", error)
+    if issue := entry.get("issue"):
+        return notes_diagnostic("unverified_source", issue)
+    url = entry.get("release_url")
+    if not entry.get("repo") or not is_trustworthy(entry.get("confidence", "")):
+        if url:
+            return _pypi_reference(url)
+        return notes_diagnostic("unknown_source", "Fuente oficial sin identificar.")
 
-    notes = _repository_notes(u, source, token, notes_file, None)
+    source = f"{entry.get('host', 'github')}:{entry['repo']}"
+    notes = _project_notes(u, source, token, notes_cache)
+    return _pypi_notes(notes, url) if url else notes
+
+
+def _python_alternative(u: PackageUpdate, token: str | None) -> dict | None:
+    """Si falta la asociación, nunca deducir el proyecto quitando python-."""
+    if not (u.known and u.category == "development" and u.name.startswith("python-")):
+        return None
+    dist = get_python_distributions([u.name]).get(u.name)
+    if dist and not dist.source:
+        return discovery.pypi_source(dist, u.new_pkgver, token)
+    return None
+
+
+def _pypi_notes(notes: dict | None, url: str) -> dict:
+    missing = _pypi_reference(url)
     if notes and (
         notes["type"] in {"text", "link"}
         or (notes["type"] == "range" and notes["target_found"])
@@ -528,6 +572,15 @@ def _fetch_pypi_notes(
     if notes and notes["type"] == "range":
         return {**notes, "fallback": _pypi_fallback(notes["fallback"], missing)}
     return _pypi_fallback(notes, missing)
+
+
+def _pypi_reference(url: str) -> dict:
+    missing = notes_diagnostic(
+        "version_missing",
+        "Versión publicada en PyPI. Sin notas verificadas para esta versión.",
+    )
+    missing["url"] = url
+    return missing
 
 
 def _pypi_fallback(notes: dict | None, missing: dict) -> dict:
@@ -591,15 +644,34 @@ def shared_notes_parent(source: str) -> str:
     return source.removeprefix("shared:") if source.startswith("shared:") else ""
 
 
-def classify_updates(updates: list[PackageUpdate], seen: set[str]) -> None:
+def classify_updates(
+    updates: list[PackageUpdate],
+    seen: set[str],
+    *,
+    bases: dict[str, str] | None = None,
+    groups: dict[str, str] | None = None,
+) -> None:
     packages_map = load_packages_map()
+    families = load_group_names()
+    bases = bases or {}
+    groups = groups or {}
     for u in updates:
+        u.is_new = u.name not in seen
+        u.known = u.name in packages_map and u.name not in families
+        u.family = ""
+        if u.known:
+            u.category = packages_map[u.name]
+            continue
         if u.flatpak_ref:
-            default_category = (
+            u.category = (
                 "flatpak-runtimes" if u.flatpak_kind == "runtime" else "applications"
             )
-        else:
-            default_category = "system"
-        u.category = packages_map.get(u.name, default_category)
-        u.known = u.name in packages_map
-        u.is_new = u.name not in seen
+            continue
+
+        base = bases.get(u.name, u.name)
+        group = groups.get(u.name) or groups.get(base)
+        if base in packages_map:
+            u.family = base
+        elif group in families:
+            u.family = group
+        u.category = packages_map.get(u.family, "system")

@@ -85,7 +85,7 @@ class PackageUpdate:
     new_pkgver: str
     new_pkgrel: str
     category: str = "system"
-    known: bool = False  # ¿está en packages.yaml?
+    known: bool = False  # Tiene una entrada individual en packages.yaml.
     is_new: bool = False  # ¿nunca visto antes en cache?
     flatpak_ref: str = ""
     flatpak_installation: str = ""
@@ -93,6 +93,8 @@ class PackageUpdate:
     flatpak_kind: str = "app"
     flatpak_name: str = ""
     flatpak_extension: bool = False
+    family: str = ""  # Base o grupo del que hereda la categoría.
+    notes_group: str = ""  # Índice de notas del componente en KDE o Qt.
 
     @property
     def change_type(self) -> ChangeType:
@@ -130,6 +132,7 @@ class PackageUpdate:
         return (
             not self.flatpak_ref
             and not self.known
+            and not self.family
             and self.is_new
             and self.change_type is ChangeType.VERSION
         )

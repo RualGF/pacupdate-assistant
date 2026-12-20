@@ -2,33 +2,59 @@ import re
 from collections.abc import Callable, Iterable
 from html.parser import HTMLParser
 from pathlib import PurePosixPath
+from urllib.parse import quote
 from xml.etree import ElementTree
 
 import requests
 
-KDE_GEAR_CHANGELOG = "https://kde.org/announcements/changelogs/gear/{version}/"
+COMPONENT_PAGES = {
+    "kde-applications": "https://kde.org/announcements/changelogs/gear/{version}/",
+    "kf6": "https://kde.org/announcements/frameworks/{major}/{version}/",
+    "plasma": "https://kde.org/announcements/changelogs/plasma/{major}/{old}-{version}/",
+    "qt6": "https://code.qt.io/cgit/qt/qtreleasenotes.git/about/qt/{version}/release-note.md",
+}
 
 
-class _KDEGearSections(HTMLParser):
-    def __init__(self) -> None:
+def component_page(group: str, old: str, new: str) -> str:
+    version = new.split(":")[-1]
+    return COMPONENT_PAGES[group].format(
+        major=version.split(".")[0], old=old.split(":")[-1], version=version
+    )
+
+
+class _ComponentSections(HTMLParser):
+    def __init__(self, group: str) -> None:
         super().__init__(convert_charrefs=False)
-        self.ids: set[str] = set()
+        self.tags = {"h2", "h3", "h4"} if group == "qt6" else {"details"}
+        self.ids: dict[str, list[str]] = {}
 
     def handle_starttag(self, tag, attrs):
-        if tag == "details" and (section := dict(attrs).get("id")):
-            self.ids.add(section)
+        if tag in self.tags and (section := dict(attrs).get("id")):
+            key = section.casefold().replace(" ", "-")
+            if tag != "details":
+                # Qt puede separar las novedades y las correcciones del mismo módulo.
+                key = re.sub(r"_\d+$", "", key)
+            self.ids.setdefault(key, []).append(quote(section, safe=""))
 
 
-def get_kde_gear_sections(version: str) -> set[str]:
-    response = fetch_notes_response(
-        KDE_GEAR_CHANGELOG.format(version=version), "KDE Gear"
-    )
+def component_sections(group: str, url: str, title: str) -> dict[str, list[str]]:
+    response = fetch_notes_response(url, title)
     if response is None:
-        return set()
-    parser = _KDEGearSections()
+        return {}
+    parser = _ComponentSections(group)
     parser.feed(response.text)
     parser.close()
     return parser.ids
+
+
+def component_anchors(
+    group: str, name: str, sections: dict[str, list[str]]
+) -> list[str]:
+    if group == "kde-applications" and name == "kdeconnect":
+        name = "kdeconnect-kde"
+    elif group == "qt6" and name.startswith("qt6-"):
+        name = "qt" + name.removeprefix("qt6-")
+    return sections.get(name, [])
 
 
 def notes_diagnostic(reason: str, message: str) -> dict:

@@ -1,12 +1,19 @@
 applications:
+  kde-applications: {group: true}
+  vlc: {group: true}
+
   firefox:
     source: mozilla
+  firefox-i18n-es-es:
+    source: "shared:firefox"
   
   brave-bin:
     source: "template:https://github.com/brave/brave-browser/releases/tag/v{version}"
 
   thunderbird:
     source: mozilla
+  thunderbird-i18n-es-es:
+    source: "shared:thunderbird"
 
   discord:
     source: "link:https://discord.com/tags/patch-notes"
@@ -16,6 +23,8 @@ applications:
 
   libreoffice-fresh:
     source: "link:https://es.libreoffice.org/novedades/"
+  libreoffice-fresh-es:
+    source: "shared:libreoffice-fresh"
   
   claude-desktop:
     source: "link:https://support.claude.com/es/articles/12138966-notas-de-la-version"
@@ -57,8 +66,10 @@ applications:
   qrca: {}
 
   dolphin: {}
+  dolphin-plugins: {}
 
 desktop:
+  plasma: {group: true}
   pipewire:
     source: "gitlab-self:gitlab.freedesktop.org:pipewire/pipewire"
   lib32-pipewire:
@@ -74,7 +85,7 @@ terminals:
   fish:
     source: "github:fish-shell/fish-shell"
   foot:
-    source: "link:https://codeberg.org/dnkl/foot/releases"
+    source: "template:https://codeberg.org/dnkl/foot/src/tag/{version}/CHANGELOG.md#user-content-{version_dash}"
   terminator:
     source: "github:gnome-terminator/terminator"
   yakuake:
@@ -94,6 +105,9 @@ terminals:
       file: "ChangeLog"
 
 development:
+  gcc: {group: true}
+  llvm: {group: true}
+
   python:
     source: "link:https://docs.python.org/3.14/"
 
@@ -262,7 +276,9 @@ tools:
   cachyos-packageinstaller:
     source: "github:CachyOS/packageinstaller"
   plocate: {}
-  cpupower: {}
+  linux-tools:
+    group: true
+    description: "Herramientas del kernel Linux"
   flatpak:
     source: "github:flatpak/flatpak"
   cryptsetup:
@@ -298,31 +314,33 @@ drivers:
     source: "cachyos-kernel:linux-cachyos-lts"
   hplip: {}
 
-  nvidia-settings: {source: github:NVIDIA/open-gpu-kernel-modules}
+  nvidia-settings: {source: github:NVIDIA/nvidia-settings}
+  libxnvctrl: {source: github:NVIDIA/nvidia-settings}
   nvidia-utils: {source: github:NVIDIA/open-gpu-kernel-modules}
   opencl-nvidia: {source: github:NVIDIA/open-gpu-kernel-modules}
+  lib32-nvidia-utils: {source: "shared:nvidia-utils"}
+  lib32-opencl-nvidia: {source: "shared:nvidia-utils"}
 
 libraries:
+  kf6: {group: true}
+  qt6: {group: true}
   gtk4:
     source: "github:GNOME/gtk"
     release_notes:
       file: NEWS
   libtorrent-rasterbar: {}
-  libreoffice-fresh-es: {}
-  thunderbird-i18n-es-es:
-    source: "shared:thunderbird"
-  firefox-i18n-es-es:
-    source: "shared:firefox"
-  lib32-fontconfig: {}
   lib32-libffi: {}
-  lib32-nvidia-utils: {source: github:NVIDIA/open-gpu-kernel-modules}
-  lib32-opencl-nvidia: {source: github:NVIDIA/open-gpu-kernel-modules}
   libffi: {}
-  libxnvctrl: {source: github:NVIDIA/open-gpu-kernel-modules}
-  lib32-expat: {}
-  dolphin-plugins: {}
 
 system:
+  fontconfig: {}
+  lib32-fontconfig: {}
+  expat: {}
+  lib32-expat: {}
+  libdisplay-info: {}
+  systemd: {}
+  lib32-systemd:
+    source: "shared:systemd"
   libglvnd: {}
   lib32-libglvnd:
     source: "shared:libglvnd"

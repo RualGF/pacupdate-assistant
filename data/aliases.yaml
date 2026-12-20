@@ -20,3 +20,14 @@ plocate: "plocate (búsqueda rápida de archivos, tipo 'locate')"
 bpf: "bpf (herramientas eBPF, usadas por schedulers scx)"
 com.dropbox.Client: Dropbox
 zoom: Zoom
+
+# Familias de paquetes
+kf6: KDE Frameworks
+kde-applications: KDE Gear
+qt6: Qt 6
+gcc: GCC
+llvm: LLVM
+gtk4: GTK 4
+mariadb: MariaDB
+pipewire: PipeWire (audio y vídeo)
+vlc: VLC

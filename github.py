@@ -1,5 +1,6 @@
 import json
 import re
+import shlex
 from urllib.parse import quote, urlencode, urlsplit
 
 from release_notes import (
@@ -17,21 +18,59 @@ from release_notes import (
     validate_release,
 )
 
-GITHUB_REPO_RE = re.compile(
-    r"github\.com/([\w.-]+/[\w.-]+?)(?:\.git|/archive|/releases|[\"'])"
+REPO_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+")
+PROJECT_URL = re.compile(
+    r"^(?:git\+)?https?://github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?"
+    r"(?:[/?#]|$)",
+    re.IGNORECASE,
 )
-URL_FIELD_RE = re.compile(
-    r'^\s*url\s*=\s*["\']?(https?://github\.com/([\w.-]+/[\w.-]+?))/?["\']?\s*$',
-    re.MULTILINE,
-)
+
+
+def _primary_repo(value: str, variables: dict[str, str]) -> str | None:
+    for key, url in variables.items():
+        value = value.replace("${" + key + "}", url)
+        value = re.sub(r"\$" + key + r"\b", lambda _, v=url: v, value)
+    link = value.split("::")[-1]
+    match = PROJECT_URL.match(link)
+    if not match or not REPO_NAME.fullmatch(match[1]):
+        return None
+    tail = link[match.end() :]
+    if tail.startswith(("pull/", "issues/", "commit/")) or link.endswith(
+        (".patch", ".diff")
+    ):
+        return None
+    return match[1]
 
 
 def _extract_repo(pkgbuild_text: str) -> str | None:
-    url_match = URL_FIELD_RE.search(pkgbuild_text)
-    if url_match:
-        return url_match.group(2)
-    source_match = GITHUB_REPO_RE.search(pkgbuild_text)
-    return source_match.group(1) if source_match else None
+    """Lee asignaciones literales sin ejecutar el PKGBUILD ni recorrer dependencias."""
+    variables = {}
+    for key, value in re.findall(
+        r"^(url|_url)\s*=\s*(.+)$", pkgbuild_text, re.MULTILINE
+    ):
+        try:
+            values = shlex.split(value, comments=True)
+        except ValueError:
+            continue
+        if len(values) == 1:
+            variables[key] = values[0]
+    if repo := _primary_repo(variables.get("url", ""), {}):
+        return repo
+    candidates = set()
+    for match in re.finditer(r"^source(?:_\w+)?\s*=\s*\(", pkgbuild_text, re.MULTILINE):
+        # Solo el primer elemento de cada array. Un parche o submódulo
+        # posterior puede pertenecer a otro proyecto.
+        lexer = shlex.shlex(
+            pkgbuild_text[match.end() :], posix=True, punctuation_chars=")"
+        )
+        lexer.whitespace_split = True
+        try:
+            first = next(lexer, "")
+        except ValueError:
+            continue
+        if repo := _primary_repo(first, variables):
+            candidates.add(repo)
+    return next(iter(candidates)) if len(candidates) == 1 else None
 
 
 def _fetch(url: str, headers: dict) -> str | None:
@@ -69,46 +108,70 @@ def discover_github_repo(
         except NotesLookupError as error:
             failure = error
             continue
-        if text and (repo := _extract_repo(text)):
-            return repo
+        # Una receta propia de CachyOS puede ser un metapaquete sin descargas.
+        if text and re.search(r"^pkg(?:name|base)=", text, re.MULTILINE):
+            return _extract_repo(text)
     if failure is not None:
         raise failure
     return None
 
 
+def repository_details(repo: str, token: str | None) -> dict | None:
+    """GitHub devuelve el nombre actual también tras un traslado."""
+    if not REPO_NAME.fullmatch(repo):
+        return None
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    data = _fetch_json(f"https://api.github.com/repos/{repo}", headers)
+    if data is None:
+        return None
+    if (
+        not isinstance(data, dict)
+        or not isinstance(data.get("full_name"), str)
+        or not REPO_NAME.fullmatch(data["full_name"])
+        or not isinstance(data.get("archived"), bool)
+    ):
+        raise NotesLookupError("GitHub devolvió metadatos de repositorio inesperados.")
+    return data
+
+
+def matches_package(repo: str, pkgname: str) -> bool:
+    owner, project = repo.casefold().split("/")
+    package = (
+        pkgname.casefold()
+        .replace("_", "-")
+        .removeprefix("lib32-")
+        .removeprefix("python-")
+        .removesuffix("-git")
+        .removesuffix("-bin")
+    )
+    project = project.replace("_", "-")
+    return package in {
+        project,
+        f"{owner}-{project}",
+        project.removesuffix("-releases"),
+        project + "-rasterbar",
+    }
+
+
 def verify_repo(
     repo: str, pkgname: str, known_version: str | None, token: str | None
 ) -> dict:
-    checks = {"name_similarity": False, "version_found": False}
-
-    repo_project = repo.split("/")[-1].lower()
-    checks["name_similarity"] = (
-        pkgname.lower() in repo_project or repo_project in pkgname.lower()
-    )
-
-    if known_version:
+    checks = {"name_similarity": matches_package(repo, pkgname), "version_found": False}
+    if known_version and checks["name_similarity"]:
         headers = {"Authorization": f"Bearer {token}"} if token else {}
-        tags = _fetch_json(f"https://api.github.com/repos/{repo}/tags", headers)
-        tags = notes_objects(tags, "name", "GitHub") if tags is not None else []
         version_core = known_version.rsplit("-", 1)[0].split(":")[-1]
-        checks["version_found"] = any(
-            matching_tag(tag["name"], version_core, repo_project) for tag in tags
+        api = f"https://api.github.com/repos/{repo}"
+        checks["version_found"] = bool(
+            _find_tag(api, repo.split("/")[-1], version_core, headers)
         )
-
-    # version_found es la señal fuerte: por sí sola ya basta para "high".
-    # name_similarity solo desempata cuando no pudimos verificar versión.
-    if checks["version_found"]:
-        checks["confidence"] = "high"
-    elif checks["name_similarity"]:
-        checks["confidence"] = "medium"
-    else:
-        checks["confidence"] = "low"
-
+    checks["confidence"] = (
+        "high" if checks["name_similarity"] and checks["version_found"] else "low"
+    )
     return checks
 
 
 def is_trustworthy(confidence: str) -> bool:
-    return confidence in ("high", "medium")
+    return confidence == "high"
 
 
 def _fetch_json(url: str, headers: dict):

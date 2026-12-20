@@ -32,6 +32,19 @@ def _fetch(url: str, *, raw: bool = False):
     return data
 
 
+def repository_details(project: str) -> dict | None:
+    data = _fetch(f"https://gitlab.com/api/v4/projects/{quote(project, safe='')}")
+    if data is None:
+        return None
+    if (
+        not isinstance(data, dict)
+        or not isinstance(data.get("path_with_namespace"), str)
+        or not isinstance(data.get("archived"), bool)
+    ):
+        raise NotesLookupError("GitLab devolvió metadatos de proyecto inesperados.")
+    return {"full_name": data["path_with_namespace"], "archived": data["archived"]}
+
+
 def fetch_release_notes(
     project_path: str,
     version: str,

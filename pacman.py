@@ -1,8 +1,10 @@
 import os
 import subprocess
 from dataclasses import dataclass, field
+from email.parser import BytesHeaderParser
 from pathlib import Path
 
+import pypi
 from models import PackageUpdate, UpdateCheckError
 
 
@@ -12,6 +14,47 @@ class PackageInfo:
     installed_from: str = ""
     base: str = ""
     required_by: list[str] = field(default_factory=list)
+    url: str = ""
+    version: str = ""
+
+
+@dataclass(frozen=True)
+class PythonDistribution:
+    name: str
+    source: str | None
+
+
+def _read_distribution(path: Path) -> PythonDistribution | None:
+    try:
+        with path.open("rb") as stream:
+            metadata = BytesHeaderParser().parsebytes(stream.read(256 * 1024))
+    except OSError:
+        return None
+    name = str(metadata.get("Name", "")).strip()
+    if not name or not all(c.isalnum() or c in "._-" for c in name):
+        return None
+    links = {"Homepage": str(metadata.get("Home-page", ""))}
+    for item in metadata.get_all("Project-URL", []):
+        key, _, link = str(item).partition(",")
+        links[key.strip()] = link.strip()
+    return PythonDistribution(name, pypi.project_source(links))
+
+
+def get_python_distributions(packages: list[str]) -> dict[str, PythonDistribution]:
+    """Lee solo los metadatos propiedad de cada paquete, incluso desde un venv."""
+    if not packages:
+        return {}
+    result = _run_pacman(["pacman", "-Ql", "--", *packages])
+    files = {}
+    for line in result.stdout.splitlines():
+        name, _, path = line.partition(" ")
+        if name in packages and path.endswith(".dist-info/METADATA"):
+            files.setdefault(name, []).append(Path(path))
+    return {
+        name: dist
+        for name, paths in files.items()
+        if len(paths) == 1 and (dist := _read_distribution(paths[0]))
+    }
 
 
 def get_package_info() -> dict[str, PackageInfo]:
@@ -32,6 +75,8 @@ def get_package_info() -> dict[str, PackageInfo]:
                 installed_from=fields.get("Installed From", ""),
                 base=fields.get("Base") or name,
                 required_by=[] if required_by == "None" else required_by.split(),
+                url=fields.get("URL", ""),
+                version=fields.get("Version", ""),
             )
     return info
 
@@ -142,15 +187,16 @@ def get_installed_version(pkgname: str) -> str | None:
     return parts[1] if len(parts) == 2 else None
 
 
-def get_package_groups() -> dict[str, str]:
-    """Una sola llamada barata: {nombre: primer_grupo}"""
+def get_package_groups(allowed: set[str] | None = None) -> dict[str, str]:
+    """Selecciona el primer grupo admitido de cada paquete instalado."""
     result = _run_pacman(["pacman", "-Qg"])
     groups: dict[str, str] = {}
     for line in result.stdout.splitlines():
         parts = line.split(maxsplit=1)
         if len(parts) == 2:
             group, name = parts
-            groups.setdefault(name, group)
+            if allowed is None or group in allowed:
+                groups.setdefault(name, group)
     return groups
 
 

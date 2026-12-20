@@ -32,6 +32,22 @@ def load_packages_map() -> dict[str, str]:
     return {name: category for name, (category, _) in _packages().items()}
 
 
+def load_group_names() -> set[str]:
+    return {
+        name
+        for name, (_, metadata) in _packages().items()
+        if metadata.get("group") is True
+    }
+
+
+def load_descriptions() -> dict[str, str]:
+    return {
+        name: metadata["description"]
+        for name, (_, metadata) in _packages().items()
+        if metadata.get("description")
+    }
+
+
 def load_packages_sources() -> dict[str, str]:
     return {
         name: metadata["source"]
