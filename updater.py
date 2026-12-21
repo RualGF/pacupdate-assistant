@@ -38,7 +38,12 @@ from pacman import (
     parse_checkupdates,
     run_checkupdates,
 )
-from release_notes import COMPONENT_PAGES, NotesLookupError, notes_diagnostic
+from release_notes import (
+    COMPONENT_PAGES,
+    NotesLookupError,
+    indexed_notes,
+    notes_diagnostic,
+)
 
 MOZILLA_URLS = {
     "firefox": "https://www.firefox.com/en-US/firefox/{version}/releasenotes/",
@@ -446,7 +451,7 @@ def _resolve_one_changelog(
             notes_cache,
         )
 
-    if direct := _direct_notes(u, raw_source):
+    if direct := _direct_notes(u, raw_source, notes_cache):
         return direct
     if not raw_source:
         return _automatic_notes(
@@ -470,7 +475,9 @@ def _project_notes(u, source, token, notes_cache):
     )
 
 
-def _direct_notes(u: PackageUpdate, raw_source: str) -> dict | None:
+def _direct_notes(
+    u: PackageUpdate, raw_source: str, notes_cache: ReleaseNotesCache | None
+) -> dict | None:
     if revision := dated_git_revision(u.new_pkgver):
         repo = (
             raw_source.removeprefix("github:")
@@ -480,6 +487,17 @@ def _direct_notes(u: PackageUpdate, raw_source: str) -> dict | None:
         url = f"https://github.com/{repo}/commit/{revision}" if repo else ""
         return {"type": "snapshot", "url": url}
 
+    if raw_source.startswith("changelog:"):
+        version = u.new_pkgver.split(":")[-1]
+        index = raw_source.removeprefix("changelog:").format(
+            version_series=".".join(version.split(".")[:2])
+        )
+        settings = load_release_notes_settings(u.name)
+        return _cached_notes(
+            notes_cache,
+            ("changelog", index, version, settings),
+            partial(indexed_notes, index, version, settings),
+        )
     if raw_source.startswith("link:"):
         return {"type": "source", "url": raw_source.split(":", 1)[1]}
     if raw_source == "mozilla" and u.name in MOZILLA_URLS:

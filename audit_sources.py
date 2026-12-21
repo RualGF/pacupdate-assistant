@@ -1,8 +1,11 @@
 """Revisa las fuentes automáticas de los paquetes instalados sin cambiar la caché."""
 
 import argparse
+from collections import defaultdict
 
 from dotenv import load_dotenv
+from rich.console import Console
+from rich.progress import Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 
 import config
 import pacman
@@ -19,11 +22,41 @@ def audit_issue(previous: dict, result: dict) -> str:
     old = previous.get("repo") or result.get("redirected_from")
     if not repo:
         if result.get("release_url"):
-            return "Versión en PyPI sin repositorio identificado."
-        return "Sin repositorio corroborado."
+            return "PyPI confirma la versión, pero no indica un repositorio."
+        return "No se pudo confirmar el repositorio del proyecto."
     if old and old.casefold() != repo.casefold():
-        return f"{old} → {repo} ({result['origin']})"
+        origins = {
+            "pacman": "web declarada en pacman",
+            "METADATA": "metadatos de Python",
+            "PKGBUILD": "receta del paquete",
+        }
+        origin = result["origin"]
+        return f"{old} → {repo} ({origins.get(origin, origin)})"
     return ""
+
+
+def print_report(total, sections):
+    titles = {
+        "changed": "🔄 Cambios detectados · No requieren intervención",
+        "review": "🔎 Por revisar · Puedes indicar source en data/packages.yaml",
+        "publication": "📦 Publicaciones sin enlace a las notas",
+        "error": "⚠ Consultas incompletas · Vuelve a intentarlo más tarde",
+    }
+    clean = total - sum(len(items) for items in sections.values())
+    print(
+        f"Paquetes revisados: {total} · Sin incidencias: {clean} · "
+        f"Consultas incompletas: {len(sections.get('error', []))}"
+    )
+    for key, title in titles.items():
+        if items := sections.get(key):
+            print(f"\n{title} ({len(items)})")
+            for item in items:
+                print(f"  {item}")
+    if sections.get("changed"):
+        print(
+            "\nLa auditoría solo compara. main.py renovará cada fuente cuando "
+            "el paquete tenga una actualización que requiera notas."
+        )
 
 
 def audit_targets(installed, names):
@@ -62,11 +95,31 @@ def main() -> int:
     )
     args = parser.parse_args()
     load_dotenv()
+    console = Console(stderr=True)
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("{task.description}", markup=False),
+        TimeElapsedColumn(),
+        console=console,
+        transient=True,
+        disable=not console.is_terminal,
+    ) as progress:
+        task = progress.add_task("Consultando pacman…", total=None)
+        report = audit(args.paquetes, progress, task)
+    if report is None:
+        return 1
+    total, sections = report
+    print_report(total, sections)
+    return int(bool(sections.get("error")))
+
+
+def audit(names, progress, task):
     installed = pacman.get_package_info()
     if not installed:
         print("No se pudo consultar el inventario de pacman.")
-        return 1
-    updates = audit_targets(installed, args.paquetes)
+        return None
+    updates = audit_targets(installed, names)
+    progress.update(task, description="Leyendo metadatos…", refresh=True)
     bases = pacman.get_package_bases(updates)
     distributions = pacman.get_python_distributions(
         [u.name for u in updates if u.name.startswith("python-")]
@@ -74,8 +127,13 @@ def main() -> int:
     cache = load_github_repo_cache()
     token = config.load_github_token()
     foreign = pacman.get_foreign_packages()
-    issues = errors = 0
-    for u in updates:
+    sections = defaultdict(list)
+    for number, u in enumerate(updates, 1):
+        progress.update(
+            task,
+            description=f"Revisando {number}/{len(updates)} · {u.name}",
+            refresh=True,
+        )
         info = installed[u.name]
         info.base = bases.get(u.name, info.base)
         try:
@@ -84,17 +142,20 @@ def main() -> int:
             )
             message = audit_issue(cache.get(u.name, {}), result)
         except NotesLookupError as error:
-            errors += 1
-            print(f"⚠ {u.name} · Consulta incompleta. {error}", flush=True)
+            sections["error"].append(f"{u.name} · {error}")
             continue
-        if message:
-            issues += 1
-            print(f"↳ {u.name} · {message}", flush=True)
-    print(
-        f"Paquetes revisados: {len(updates)} · Avisos: {issues} "
-        f"· Consultas incompletas: {errors}"
-    )
-    return int(bool(errors))
+        if not message:
+            continue
+        if result.get("issue"):
+            key = "review"
+        elif result.get("repo"):
+            key = "changed"
+        elif result.get("release_url"):
+            key = "publication"
+        else:
+            key = "review"
+        sections[key].append(f"{u.name} · {message}")
+    return len(updates), sections
 
 
 if __name__ == "__main__":

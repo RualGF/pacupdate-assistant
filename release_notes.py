@@ -2,7 +2,7 @@ import re
 from collections.abc import Callable, Iterable
 from html.parser import HTMLParser
 from pathlib import PurePosixPath
-from urllib.parse import quote
+from urllib.parse import quote, urldefrag, urljoin, urlsplit
 from xml.etree import ElementTree
 
 import requests
@@ -55,6 +55,74 @@ def component_anchors(
     elif group == "qt6" and name.startswith("qt6-"):
         name = "qt" + name.removeprefix("qt6-")
     return sections.get(name, [])
+
+
+class ReleaseLinks(HTMLParser):
+    """Busca el título exacto de una versión en un índice del mismo sitio."""
+
+    def __init__(self, url: str, title: str):
+        super().__init__()
+        self.url = url
+        self.title = title
+        self.link = ""
+        self.href = ""
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self.href = dict(attrs).get("href") or ""
+            self.parts = []
+
+    def handle_data(self, data):
+        if self.href:
+            self.parts.append(data)
+
+    def handle_endtag(self, tag):
+        if tag != "a" or not self.href:
+            return
+        href = self.href
+        self.href = ""
+        if self.link or " ".join("".join(self.parts).split()) != self.title:
+            return
+        try:
+            link = urljoin(self.url, href)
+            target = urlsplit(link)
+        except ValueError:
+            return
+        if (
+            target[:2] == urlsplit(self.url)[:2]
+            and urldefrag(link).url != urldefrag(self.url).url
+        ):
+            self.link = link
+
+
+def release_link(html: str, url: str, title: str) -> dict | None:
+    parser = ReleaseLinks(url, title)
+    parser.feed(html)
+    parser.close()
+    return {"type": "link", "url": parser.link} if parser.link else None
+
+
+def indexed_notes(index: str, version: str, settings: dict) -> dict:
+    general = {"type": "general", "url": index}
+    title = settings.get("title", "")
+    if "{version}" not in title:
+        return general
+    title = title.replace("{version}", version)
+    url = settings.get("url", index).replace("{version}", version)
+    try:
+        response = fetch_notes_response(url, "La página de notas")
+    except NotesLookupError as error:
+        return {**error.as_result(), "general_url": index}
+    if response is None:
+        return general
+    if settings.get("format") == "release-links":
+        return release_link(response.text, url, title) or general
+    if settings.get("format") == "version-heading":
+        text = re.sub(r"</?span\b[^>]*>", "", response.text)
+        if title in text:
+            return {"type": "link", "url": url}
+    return general
 
 
 def notes_diagnostic(reason: str, message: str) -> dict:

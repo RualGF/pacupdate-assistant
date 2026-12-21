@@ -6,11 +6,16 @@ import subprocess
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urldefrag, urljoin, urlsplit
+from urllib.parse import urldefrag
 from xml.etree import ElementTree
 
 from models import PackageUpdate
-from release_notes import appstream_notes, fetch_notes_response, notes_diagnostic
+from release_notes import (
+    appstream_notes,
+    fetch_notes_response,
+    notes_diagnostic,
+    release_link,
+)
 
 
 def _installation_option(installation: str) -> str:
@@ -199,50 +204,8 @@ def _web_notes(version: str, settings: dict[str, str]) -> dict | None:
             "source_missing", "La página oficial configurada no está accesible."
         )
     if format_name == "release-links":
-        parser = ReleaseLinks(url, title.replace("{version}", version))
-        parser.feed(response.text)
-        parser.close()
-        return {"type": "link", "url": parser.link} if parser.link else None
+        return release_link(response.text, url, title.replace("{version}", version))
     return parse_release_tables(response.text, version, url, settings["platform"])
-
-
-class ReleaseLinks(HTMLParser):
-    """Busca el título exacto de una versión en un índice del mismo sitio."""
-
-    def __init__(self, url: str, title: str):
-        super().__init__()
-        self.url = url
-        self.title = title
-        self.link = ""
-        self.href = ""
-        self.parts: list[str] = []
-
-    def handle_starttag(self, tag, attrs):
-        if tag == "a":
-            self.href = dict(attrs).get("href") or ""
-            self.parts = []
-
-    def handle_data(self, data):
-        if self.href:
-            self.parts.append(data)
-
-    def handle_endtag(self, tag):
-        if tag != "a" or not self.href:
-            return
-        href = self.href
-        self.href = ""
-        if self.link or " ".join("".join(self.parts).split()) != self.title:
-            return
-        try:
-            link = urljoin(self.url, href)
-            target = urlsplit(link)
-        except ValueError:
-            return
-        if (
-            target[:2] == urlsplit(self.url)[:2]
-            and urldefrag(link).url != urldefrag(self.url).url
-        ):
-            self.link = link
 
 
 JSON_LD = re.compile(

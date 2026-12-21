@@ -163,6 +163,13 @@ def _print_note_result(changelog: dict, version: str) -> None:
         if changelog.get("reason") == "unavailable":
             message = f"⚠ Consulta de notas incompleta. {message}"
         console.print(f"   {message}", style="dim", markup=False)
+        if general_url := changelog.get("general_url"):
+            console.print(
+                f"   📝 Changelog general: {general_url}",
+                style="dim",
+                markup=False,
+                soft_wrap=True,
+            )
         if changelog.get("url"):
             console.print(f"   [dim]Referencia de la versión: {changelog['url']}[/dim]")
 

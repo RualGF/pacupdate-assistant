@@ -78,7 +78,8 @@ desktop:
     source: "gitlab-self:gitlab.freedesktop.org:pipewire/wireplumber"
   plasma-desktop: {}
   kwin: {}
-  wayland: {}
+  wayland:
+    source: "gitlab-self:gitlab.freedesktop.org:wayland/wayland"
 
 terminals:
   konsole: {}
@@ -94,7 +95,8 @@ terminals:
     source: "github:raphamorim/rio"
   kitty:
     source: "link:https://sw.kovidgoyal.net/kitty/changelog/"
-  bash: {}
+  bash:
+    source: "changelog:https://ftp.gnu.org/gnu/bash/bash-{version_series}-patches/"
   nushell:
     source: "github:nushell/nushell"
   ghostty:
@@ -177,14 +179,19 @@ development:
     source: "github:encode/httpx"
     release_notes:
       file: CHANGELOG.md
-  python-reportlab: {}
+  python-reportlab:
+    source: "changelog:https://docs.reportlab.com/releases/"
+    release_notes:
+      format: release-links
+      title: "Release Notes {version}"
   opencv: {}
   python-jupyter-client: {}
   python-jupyterlab-server: {}
   python-jupyter-builder: {}
   python-tomlkit: {}
   python-rpds-py: {}
-  pyalpm: {}
+  pyalpm:
+    source: "changelog:https://gitlab.archlinux.org/archlinux/pyalpm/-/blob/main/NEWS"
   python-dateutil: {}
   python-filelock: {}
   python-pycurl: {}
@@ -241,7 +248,9 @@ gaming:
   gamescope-nvidia:
     source: "link:https://github.com/sharkautarch/gamescope/tree/nvidia-fix" 
   
-  cachyos-gaming-applications: {}
+  cachyos-gaming-applications:
+    source: "link:https://github.com/CachyOS/CachyOS-PKGBUILDS/tree/master/cachyos-gaming-applications"
+    description: "Metapaquete de juegos. La fuente muestra su empaquetado y sus dependencias."
   libretro-mame: {}
   libretro-melonds:
     source: "github:libretro/melonDS"
@@ -283,11 +292,22 @@ tools:
     source: "github:flatpak/flatpak"
   cryptsetup:
     source: "template:https://gitlab.com/cryptsetup/cryptsetup/-/blob/v{version}/docs/v{version}-ReleaseNotes"
-  networkmanager: {}
-  man-pages: {}
+  networkmanager:
+    source: "changelog:https://gitlab.freedesktop.org/NetworkManager/NetworkManager/-/blob/main/NEWS"
+  man-pages:
+    source: "changelog:https://kernel.googlesource.com/pub/scm/docs/man-pages/man-pages/+/refs/heads/master/Changes"
+    release_notes:
+      format: version-heading
+      url: "https://kernel.googlesource.com/pub/scm/docs/man-pages/man-pages/+/refs/tags/man-pages-{version}/Changes"
+      title: "Changes in man-pages-{version} ="
   7zip: {}
   snapper: {}
-  grub: {}
+  grub:
+    source: "changelog:https://gitlab.freedesktop.org/gnu-grub/grub/-/blob/master/NEWS"
+    release_notes:
+      format: version-heading
+      url: "https://gitlab.freedesktop.org/gnu-grub/grub/-/raw/grub-{version}/NEWS"
+      title: "New (short version) in {version}:"
   chwd: {}
   openlinkhub:
     source: "github:jurkovic-nikola/OpenLinkHub"
@@ -312,7 +332,8 @@ drivers:
     source: "cachyos-kernel:linux-cachyos-lts"
   linux-cachyos-lts-nvidia-open:
     source: "cachyos-kernel:linux-cachyos-lts"
-  hplip: {}
+  hplip:
+    source: "changelog:https://developers.hp.com/hp-linux-imaging-and-printing/release_notes"
 
   nvidia-settings: {source: github:NVIDIA/nvidia-settings}
   libxnvctrl: {source: github:NVIDIA/nvidia-settings}

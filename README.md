@@ -84,6 +84,20 @@ fuentes de nuevo para la versión instalada e informa de discrepancias,
 traslados, repositorios archivados y fuentes sin confirmar. Un aviso sobre
 la fuente no determina si una versión concreta tiene notas.
 
+El informe separa los cambios automáticos de los casos que requieren revisión,
+las publicaciones sin repositorio y las consultas incompletas. Si aparece
+un cambio automático, la flecha va del repositorio anterior al detectado.
+El texto entre paréntesis indica de dónde procede la nueva información.
+La auditoría deja intacta la caché. El programa la renovará cuando necesite
+consultar las notas de una actualización.
+
+Para configurar un historial general en `data/packages.yaml`, usa
+`source: "changelog:https://…"`. Puedes añadir `release_notes` con
+`format: release-links` para buscar un enlace por su título en el índice
+(como en ReportLab), o `format: version-heading` para comprobar el encabezado
+de un archivo (como en GRUB). En ambos casos, `title` debe incluir
+`{version}`. Si no se confirma la versión, se conserva el historial general.
+
 ### Familias de paquetes
 
 En `data/packages.yaml` puedes clasificar una familia completa sin enumerar
